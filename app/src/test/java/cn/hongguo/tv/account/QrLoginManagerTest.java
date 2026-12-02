@@ -26,8 +26,10 @@ public class QrLoginManagerTest {
     static class Bridge implements QrLoginManager.Bridge {
         String identity="synthetic-origin";int verifications,commits;boolean verifyFailure,changeDuringVerify,verifyNetwork;
         Account saved;
+        IOException localFailure;
         public String identity(){return identity;}
         public Account verify(Account candidate)throws IOException {
+            if(localFailure != null) { verifications++; throw localFailure; }
             verifications++;if(verifyFailure)throw new QrLoginManager.QrException("QR_MOBILE_SESSION_UNAVAILABLE","合成失败",false);
             if(verifyNetwork)throw new IOException();
             if(changeDuringVerify)identity="synthetic-replacement";
@@ -64,6 +66,21 @@ public class QrLoginManagerTest {
     @Test public void scanningDoesNotCommit(){create();transport.state="scanned";scheduler.next();assertEquals("scanned",last().status);assertEquals(0,bridge.verifications);assertEquals(0,bridge.commits);manager.close();}
     @Test public void confirmedSessionIsVerifiedBeforeCommit(){create();transport.state="confirmed";scheduler.next();assertEquals("confirmed",last().status);assertEquals(1,bridge.verifications);assertEquals(1,bridge.commits);assertEquals("synthetic-mobile-uid",bridge.saved.uid);assertTrue(last().terminal());manager.close();}
     @Test public void webOnlyConfirmationCannotSaveAccount(){create();transport.state="confirmed";bridge.verifyFailure=true;scheduler.next();assertEquals("failed",last().status);assertEquals(0,bridge.commits);manager.close();}
+    @Test public void confirmedLocalComponentFailureIsNotRetriedOrSaved() {
+        create();
+        transport.state="confirmed";
+        bridge.localFailure=AccountApi.qrSigningFailure(
+                new cn.hongguo.tv.sign.RequestSigner.SigningException("INTEGRITY"));
+        scheduler.next();
+        assertEquals("failed",last().status);
+        assertTrue(last().message.contains("INTEGRITY"));
+        assertEquals(1,bridge.verifications);
+        assertEquals(0,bridge.commits);
+        assertTrue(scheduler.jobs.isEmpty());
+        assertEquals(1,transport.polls);
+        assertTrue(transport.closes>0);
+        manager.close();
+    }
     @Test public void acceptedConfirmationFinishesAfterDisplayedQrExpires() {
         create();
         clock.wall+=57_000;

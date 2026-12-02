@@ -505,7 +505,7 @@ public class MainActivity extends TvActivity {
                     @Override
                     public void onProgress(int pct, long done, long total) {
                         runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                            if (isFinishing() || isDestroyed()) return;
                             pd.setProgress(pct);
                             pd.setMessage(pct + "%  " + (done / 1024 / 1024)
                                     + " / " + (total / 1024 / 1024) + " MB");
@@ -515,7 +515,7 @@ public class MainActivity extends TvActivity {
                     @Override
                     public void onError(String message) {
                         runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                            if (isFinishing() || isDestroyed()) return;
                             pd.dismiss();
                             setStatus(message);
                             new android.app.AlertDialog.Builder(MainActivity.this)
@@ -533,7 +533,7 @@ public class MainActivity extends TvActivity {
                     @Override
                     public void onDone(java.io.File apk) {
                         runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                            if (isFinishing() || isDestroyed()) return;
                             pd.dismiss();
                             setStatus("下载完成，正在安装…");
                             startInstall(apk, r.latest);

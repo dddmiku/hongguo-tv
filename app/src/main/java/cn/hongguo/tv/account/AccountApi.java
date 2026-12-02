@@ -1,7 +1,7 @@
 package cn.hongguo.tv.account;
 
 import android.content.Context;
-import android.os.Build;
+import android.os.Process;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -170,11 +170,48 @@ public final class AccountApi {
             try {
                 headers.putAll(signer.sign(url,headers));
             } catch (IOException localFailure) {
-                throw new QrLoginManager.QrException("QR_LOCAL_COMPONENT_UNAVAILABLE",
-                        "手机已确认，电视账号组件不可用。请更新应用，并确认设备支持 ARM 应用", false);
+                throw qrSigningFailure(localFailure);
             }
             return OfficialQrTransport.readMobile(url,headers);
         });
+    }
+
+    static QrLoginManager.QrException qrSigningFailure(IOException failure) {
+        String code = failure instanceof RequestSigner.SigningException
+                ? ((RequestSigner.SigningException) failure).getCode() : "UNKNOWN";
+        String message;
+        switch (code) {
+            case "ABI_MISMATCH":
+                message = "账号组件与运行架构不匹配，请重新下载安装最新版";
+                break;
+            case "INTEGRITY":
+                message = "账号组件校验失败，请重新下载安装最新版";
+                break;
+            case "LOAD":
+                message = "账号组件加载失败，请更新应用；仍失败请反馈此错误码";
+                break;
+            case "CONFIG":
+                message = "账号组件配置异常，请重新下载安装最新版";
+                break;
+            case "INITIALIZE":
+                message = "账号组件初始化失败，请退出应用后重试";
+                break;
+            case "CONTEXT":
+                message = "账号组件尚未就绪，请退出应用后重试";
+                break;
+            case "REQUEST":
+                message = "账号请求格式异常，请更新应用后重试";
+                break;
+            case "SIGN":
+                message = "账号请求校验失败，请退出应用后重试";
+                break;
+            default:
+                code = "UNKNOWN";
+                message = "账号组件暂不可用，请更新应用后重试";
+        }
+        // Fixed stage codes preserve the diagnosis without exposing request material.
+        return new QrLoginManager.QrException("QR_LOCAL_" + code,
+                "手机已确认，电视" + message + "（" + code + "）", false);
     }
 
     void commitQrCandidate(Account candidate, String originIdentity) throws IOException {
@@ -788,9 +825,6 @@ public final class AccountApi {
 
     /** Report the real install ABI; a 32-bit app must not claim arm64 to upstream. */
     static String hostAbi(){
-        for(String abi:Build.SUPPORTED_ABIS){
-            if("arm64-v8a".equals(abi)||"armeabi-v7a".equals(abi))return abi;
-        }
-        return "armeabi-v7a";
+        return Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a";
     }
 }

@@ -55,6 +55,7 @@ public class AccountActivity extends TvActivity {
 
     private LinearLayout accountCard;
     private LinearLayout loginForm;
+    private LinearLayout loginFields;
     private LinearLayout loginModes;
     private LinearLayout qrPanel;
     private LinearLayout lists;
@@ -95,6 +96,7 @@ public class AccountActivity extends TvActivity {
     private TextView statusView;
     private View accountBack;
     private boolean loggedInUi;
+    private boolean compactLogin;
 
     private cn.hongguo.tv.cache.LibraryRepository library;
     private final Runnable libraryUpdated=()->{if(!isDestroyed()&&cn.hongguo.tv.account.Account.load(this).loggedIn())loadLists();};
@@ -119,6 +121,8 @@ public class AccountActivity extends TvActivity {
     // --------------------------------------------------------------- 布局
 
     private void buildUi() {
+        android.util.DisplayMetrics display = getResources().getDisplayMetrics();
+        compactLogin = Math.min(display.widthPixels, display.heightPixels) / display.density < 500;
         // 存成字段：showKeypad/hideKeypad 需要改它的 padding，
         // 而那两个方法在 buildUi 之外调用。
         pageSv = new ScrollView(this);
@@ -132,7 +136,7 @@ public class AccountActivity extends TvActivity {
         // 上下留白从 32dp 压到 14dp：账号页未登录时要一屏放下
         // 标题 + 账号卡 + 手机号/验证码 + 内置数字键盘。
         // 原来的 32dp 让键盘最后一行永远在屏幕外（电视上等于不可用）。
-        root.setPadding(dp(48), dp(14), dp(48), dp(14));
+        root.setPadding(dp(48), dp(compactLogin ? 10 : 14), dp(48), dp(compactLogin ? 10 : 14));
         sv.addView(root);
 
         LinearLayout top = new LinearLayout(this);
@@ -141,7 +145,7 @@ public class AccountActivity extends TvActivity {
         // 标题栏高度从默认按钮高度（约 96px）压到 40dp：
         // 这一行的存在感很低，省下的高度刚好够键盘最后一行。
         top.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(compactLogin ? 36 : 40)));
         Button back = new Button(this);
         back.setTag("account-back");
         back.setId(View.generateViewId());
@@ -178,7 +182,7 @@ public class AccountActivity extends TvActivity {
         statusView.setTextColor(0xFFB0B0B0);
         statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         // 状态行只在有话说时占高度；空着时不留白，把纵向空间让给键盘。
-        statusView.setPadding(dp(4), dp(6), 0, dp(2));
+        statusView.setPadding(dp(4), dp(compactLogin ? 4 : 6), 0, dp(compactLogin ? 0 : 2));
         root.addView(statusView);
 
         accountCard = new LinearLayout(this);
@@ -188,7 +192,8 @@ public class AccountActivity extends TvActivity {
         buildLoginOptions(root);
 
         loginForm = new LinearLayout(this);
-        loginForm.setOrientation(LinearLayout.VERTICAL);
+        loginForm.setOrientation(LinearLayout.HORIZONTAL);
+        loginForm.setGravity(Gravity.TOP);
         // 顶部不再留白：标题栏到手机号之间原来是 10dp + status 的 padding，
         // 叠起来约 40dp，正好是键盘最后一行的位置。
         loginForm.setPadding(0, 0, 0, 0);
@@ -200,35 +205,14 @@ public class AccountActivity extends TvActivity {
         lists.setOrientation(LinearLayout.VERTICAL);
         root.addView(lists);
 
-        // 内层 ScrollView（滚动）+ 外层固定底部键盘。
-        //
-        // 为什么要拆两层：键盘弹出时必须完整可见 —— 它是唯一的输入手段。
-        // 放进滚动区时，只要上方内容高一点最后一行就掉出屏幕，遥控器按
-        // 「下」能走到但看不见（实测踩了三次，分别剩 2 行、1 行、0 行）。
-        // 固定在外层底部后，滚动区自己缩，键盘永远完整。
-        //
-        // 键盘默认**隐藏**：只在焦点进入手机号/验证码输入框、或点了键盘
-        // 按钮时才显示。常驻会一直占掉底部三分之一，看收藏/历史时很碍事。
-        FrameLayout page = new FrameLayout(this);
-        page.setBackgroundColor(TvUi.BG);
-        page.addView(sv, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        // 键盘占位：底部固定，高度 wrap_content，初始不可见
+        // 表单与数字盘并排占据真实布局空间；展开时不会盖住输入框或按钮。
         keypadHost = new LinearLayout(this);
         keypadHost.setOrientation(LinearLayout.VERTICAL);
-        keypadHost.setBackgroundColor(TvUi.SURFACE);
-        keypadHost.setPadding(dp(48), dp(8), dp(48), dp(10));
+        keypadHost.setBackground(TvFocus.round(this, 12, TvUi.SURFACE, 0, 0));
+        keypadHost.setPadding(dp(14), dp(compactLogin ? 10 : 12), dp(14), dp(compactLogin ? 10 : 12));
         keypadHost.setVisibility(View.GONE);
-        FrameLayout.LayoutParams klp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        klp.gravity = Gravity.BOTTOM;
-        page.addView(keypadHost, klp);
-        // 滚动区底部留白：键盘收起时不留（否则内容下面凭空多一块），
-        // 展开时由 showKeypad() 补上。
         sv.setClipToPadding(false);
-        setContentView(page);
+        setContentView(sv);
         buildLoginForm();
         wireLoginFocus();
     }
@@ -240,13 +224,15 @@ public class AccountActivity extends TvActivity {
         smsModeBtn.setTag("account-mode-sms");
         qrModeBtn = TvUi.tab(this, "扫码登录", false, () -> selectLoginMode(true));
         qrModeBtn.setTag("account-mode-qr");
-        loginModes.addView(smsModeBtn, new LinearLayout.LayoutParams(dp(160), dp(42)));
-        LinearLayout.LayoutParams tab = new LinearLayout.LayoutParams(dp(160), dp(42));
+        smsModeBtn.setBackground(loginModeBackground());
+        qrModeBtn.setBackground(loginModeBackground());
+        loginModes.addView(smsModeBtn, new LinearLayout.LayoutParams(dp(160), dp(compactLogin ? 38 : 42)));
+        LinearLayout.LayoutParams tab = new LinearLayout.LayoutParams(dp(160), dp(compactLogin ? 38 : 42));
         tab.setMargins(dp(12), 0, 0, 0);
         loginModes.addView(qrModeBtn, tab);
         LinearLayout.LayoutParams modes = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        modes.setMargins(0, dp(4), 0, dp(10));
+        modes.setMargins(0, dp(compactLogin ? 2 : 4), 0, dp(compactLogin ? 8 : 10));
         root.addView(loginModes, modes);
     }
 
@@ -344,13 +330,30 @@ public class AccountActivity extends TvActivity {
         qrRefreshBtn.setNextFocusRightId(qrCancelBtn.getId());
         qrCancelBtn.setNextFocusLeftId(qrRefreshBtn.getId());
         mobileInput.setNextFocusUpId(smsModeBtn.getId());
-        mobileInput.setNextFocusDownId(codeInput.getId());
-        codeInput.setNextFocusUpId(mobileInput.getId());
+        mobileInput.setNextFocusDownId(sendCodeBtn.isEnabled() ? sendCodeBtn.getId() : codeInput.getId());
+        mobileInput.setNextFocusLeftId(mobileInput.getId());
+        codeInput.setNextFocusUpId(sendCodeBtn.isEnabled() ? sendCodeBtn.getId() : mobileInput.getId());
+        codeInput.setNextFocusDownId(loginBtn.getId());
+        codeInput.setNextFocusLeftId(codeInput.getId());
         sendCodeBtn.setNextFocusUpId(mobileInput.getId());
-        loginBtn.setNextFocusUpId(mobileInput.getId());
-        sendCodeBtn.setNextFocusLeftId(codeInput.getId());
-        sendCodeBtn.setNextFocusRightId(loginBtn.getId());
-        loginBtn.setNextFocusLeftId(sendCodeBtn.getId());
+        sendCodeBtn.setNextFocusDownId(codeInput.getId());
+        sendCodeBtn.setNextFocusLeftId(sendCodeBtn.getId());
+        loginBtn.setNextFocusUpId(codeInput.getId());
+        loginBtn.setNextFocusDownId(openKeypadBtn.getId());
+        loginBtn.setNextFocusLeftId(loginBtn.getId());
+        openKeypadBtn.setNextFocusUpId(loginBtn.getId());
+        openKeypadBtn.setNextFocusDownId(importAccountBtn.getId());
+        importAccountBtn.setNextFocusUpId(openKeypadBtn.getId());
+        importAccountBtn.setNextFocusDownId(importAccountBtn.getId());
+        loginForm.post(this::wireKeypadFocus);
+    }
+
+    private android.graphics.drawable.StateListDrawable loginModeBackground() {
+        android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_focused}, TvFocus.round(this, 10, TvFocus.FOCUSED, TvFocus.ACCENT, 2));
+        bg.addState(new int[]{android.R.attr.state_selected}, TvFocus.round(this, 10, 0xFF243447, 0, 0));
+        bg.addState(new int[]{}, TvFocus.round(this, 10, 0, 0, 0));
+        return bg;
     }
 
     private void startQrLogin() {
@@ -449,17 +452,15 @@ public class AccountActivity extends TvActivity {
         return "confirmed".equals(status) || "expired".equals(status) || "cancelled".equals(status) || "failed".equals(status);
     }
 
-    /** 屏幕底部固定键盘的容器（不随内容滚动）。 */
+    /** 表单右侧的数字盘。 */
     private LinearLayout keypadHost;
 
-    /** 内容滚动区（键盘展开时要在底部留白，避免内容被键盘盖住）。 */
+    /** 小屏兜底滚动区；数字盘与表单共享真实布局空间。 */
     private ScrollView pageSv;
 
     /** 键盘是否正在显示。 */
     private boolean keypadShown;
-
-    /** 键盘展开时滚动区要留出的底部空间（实测键盘高约 165dp + 余量）。 */
-    private static final int KEYPAD_INSET_DP = 200;
+    private boolean keypadClosing;
 
     /**
      * 显示键盘。
@@ -467,6 +468,7 @@ public class AccountActivity extends TvActivity {
      * @param target 0=手机号 1=验证码；<0 表示只显示、不切换目标
      */
     private void showKeypad(int target) {
+        if (keypadClosing) return;
         if (Account.load(this).loggedIn() || loginForm.getVisibility() != View.VISIBLE) {
             clearKeypad();
             return;
@@ -480,9 +482,7 @@ public class AccountActivity extends TvActivity {
         keypadShown = true;
         keypadHost.animate().cancel();
         keypadHost.setVisibility(View.VISIBLE);
-        keypadHost.setTranslationY(dp(240));
-        keypadHost.animate().translationY(0).setDuration(160).start();
-        if (pageSv != null) pageSv.setPadding(0, 0, 0, dp(KEYPAD_INSET_DP));
+        loginForm.post(this::wireKeypadFocus);
     }
 
     /** Hide deterministically; focusing an EditText here would immediately reopen the keypad. */
@@ -496,6 +496,7 @@ public class AccountActivity extends TvActivity {
     }
 
     private void clearKeypad() {
+        keypadClosing = true;
         keypadShown = false;
         if (keypadHost != null) {
             keypadHost.animate().cancel();
@@ -504,6 +505,7 @@ public class AccountActivity extends TvActivity {
             keypadHost.setTranslationY(0);
         }
         if (pageSv != null) pageSv.setPadding(0, 0, 0, 0);
+        keypadClosing = false;
     }
 
     private void focusAccountAction() {
@@ -513,6 +515,13 @@ public class AccountActivity extends TvActivity {
     }
 
     private void buildLoginForm() {
+        loginFields = TvUi.column(this);
+        loginForm.addView(loginFields, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams keypadLayout = new LinearLayout.LayoutParams(dp(324), ViewGroup.LayoutParams.WRAP_CONTENT);
+        keypadLayout.setMargins(dp(28), 0, 0, 0);
+        loginForm.addView(keypadHost, keypadLayout);
+        loginForm.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> wireKeypadFocus());
+        addInputLabel("手机号");
         // 手机号行
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -520,12 +529,12 @@ public class AccountActivity extends TvActivity {
 
         mobileInput = new EditText(this);
         mobileInput.setId(View.generateViewId());
-        mobileInput.setId(View.generateViewId());
         mobileInput.setHint("手机号");
         mobileInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         mobileInput.setSingleLine(true);
         mobileInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         mobileInput.setImeOptions(EditorInfo.IME_ACTION_NEXT);
+        styleLoginInput(mobileInput);
         mobileInput.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence value, int start, int count, int after) { }
             public void afterTextChanged(android.text.Editable value) { }
@@ -548,9 +557,12 @@ public class AccountActivity extends TvActivity {
             }
         });
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        mlp.setMargins(0, 0, dp(16), 0);
         row.addView(mobileInput, mlp);
-        loginForm.addView(row);
+        loginFields.addView(row);
+
+        sendCodeBtn = formAction("获取验证码", this::doSendCode, false);
+        loginFields.addView(sendCodeBtn, formRowLayout(42, 6));
+        addInputLabel("验证码");
 
         // 验证码行
         LinearLayout row2 = new LinearLayout(this);
@@ -563,83 +575,100 @@ public class AccountActivity extends TvActivity {
 
         codeInput = new EditText(this);
         codeInput.setId(View.generateViewId());
-        codeInput.setId(View.generateViewId());
         codeInput.setHint("验证码");
         codeInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         codeInput.setSingleLine(true);
         codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         codeInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        styleLoginInput(codeInput);
         disableSoftKeyboard(codeInput);
         codeInput.setOnFocusChangeListener((v, has) -> {
             if (has) {
                 showKeypad(1);
             }
         });
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(200), dp(48));
-        clp.setMargins(0, 0, dp(12), 0);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
         row2.addView(codeInput, clp);
+        loginFields.addView(row2);
+        loginBtn = formAction("登录", this::doLogin, true);
+        loginFields.addView(loginBtn, formRowLayout(44, 8));
 
-        sendCodeBtn = new Button(this);
-        sendCodeBtn.setId(View.generateViewId());
-        sendCodeBtn.setId(View.generateViewId());
-        sendCodeBtn.setText("获取验证码");
-        sendCodeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        sendCodeBtn.setAllCaps(false);
-        sendCodeBtn.setOnClickListener(v -> doSendCode());
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(130), dp(48));
-        slp.setMargins(0, 0, dp(12), 0);
-        row2.addView(sendCodeBtn, slp);
-
-        loginBtn = new Button(this);
-        loginBtn.setId(View.generateViewId());
-        loginBtn.setId(View.generateViewId());
-        loginBtn.setText("登录");
-        loginBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        loginBtn.setAllCaps(false);
-        loginBtn.setOnClickListener(v -> doLogin());
-        row2.addView(loginBtn, new LinearLayout.LayoutParams(dp(110), dp(48)));
-
-        loginForm.addView(row2);
-
-        // 内置数字面板：固定贴在屏幕底部（不随上方内容滚动）
+        // 内置数字面板：右侧三列数字盘。
         buildKeypad();
 
         TextView hint = new TextView(this);
-        hint.setText("登录后可在手机与电视之间同步收藏和观看进度。不登录也能正常看剧。");
+        hint.setText("上下切换步骤，向右进入数字盘；按返回收起。");
         hint.setTextColor(0xFF7A7A7A);
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        hint.setPadding(dp(2), dp(12), 0, 0);
-        loginForm.addView(hint);
+        hint.setPadding(dp(2), dp(8), 0, 0);
+        loginFields.addView(hint);
 
         // 手动打开键盘的入口。
         //
-        // 键盘默认隐藏（常驻会一直占掉底部三分之一，看收藏/历史时很碍事）。
+        // 键盘默认隐藏，输入时在表单右侧展开。
         // 聚焦输入框会自动弹出，但电视上用户可能用方向键跳到别处再想回来，
         // 给一个显式按钮最稳。
-        Button openKeypad = new Button(this);
-        openKeypad.setText("输入号码");
+        Button openKeypad = formAction("打开数字键盘", () -> {showKeypad(keypadTarget); focusKeypad();}, false);
+        openKeypadBtn = openKeypad;
         openKeypad.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        openKeypad.setAllCaps(false);
-        openKeypad.setOnClickListener(v -> showKeypad(0));
         LinearLayout.LayoutParams okp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         okp.setMargins(0, dp(10), 0, 0);
-        loginForm.addView(openKeypad, okp);
+        okp.height=dp(32);
+        loginFields.addView(openKeypad, okp);
 
         // 备用登录方式：从电脑版导入。
         //
         // 「从电脑版导入登录」保留为**可选的旁路**（不是必需）：
         // 验证码登录本身已经能用，但有些账号会要求 2046 身份验证，
         // 那条链路 TV 端还没实现，导入电脑版已登录的会话可以绕过去。
-        Button importBtn = new Button(this);
-        importBtn.setText("导入旧版账号备份（可选）");
+        Button importBtn = formAction("导入旧版账号备份（可选）", this::showImportDialog, false);
+        importAccountBtn = importBtn;
         importBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        importBtn.setAllCaps(false);
-        importBtn.setOnClickListener(v -> showImportDialog());
         LinearLayout.LayoutParams ibp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ibp.setMargins(0, dp(10), 0, 0);
-        loginForm.addView(importBtn, ibp);
+        ibp.setMargins(0, dp(6), 0, 0);
+        ibp.height=dp(32);
+        loginFields.addView(importBtn, ibp);
+    }
+
+    private Button openKeypadBtn;
+    private Button importAccountBtn;
+
+    private void addInputLabel(String label) {
+        TextView view = TvUi.text(this, label, 12, TvUi.DIM);
+        view.setPadding(dp(2), dp(6), 0, dp(5));
+        loginFields.addView(view);
+    }
+
+    private void styleLoginInput(EditText input) {
+        input.setTextColor(TvUi.TEXT);
+        input.setHintTextColor(TvUi.DIM);
+        input.setPadding(dp(14), 0, dp(14), 0);
+        input.setCursorVisible(false);
+        input.setBackground(TvFocus.stateBg(this, 10, TvUi.SURFACE, TvFocus.FOCUSED, 0xFF324259, TvFocus.ACCENT));
+    }
+
+    private Button formAction(String text, Runnable action, boolean primary) {
+        Button button = new Button(this);
+        button.setId(View.generateViewId());
+        button.setText(text);
+        button.setTextSize(14);
+        button.setTextColor(TvUi.TEXT);
+        button.setAllCaps(false);
+        button.setPadding(dp(14), 0, dp(14), 0);
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
+        button.setBackground(TvFocus.stateBg(this, 10, primary ? 0xFF304159 : TvUi.SURFACE,
+                TvFocus.FOCUSED, 0xFF324259, TvFocus.ACCENT));
+        button.setOnClickListener(v -> action.run());
+        return button;
+    }
+
+    private LinearLayout.LayoutParams formRowLayout(int height, int marginTop) {
+        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(height));
+        layout.setMargins(0, dp(marginTop), 0, 0);
+        return layout;
     }
 
     /**
@@ -792,19 +821,15 @@ public class AccountActivity extends TvActivity {
         } catch (Throwable ignored) {
             // 低版本没有这个方法，靠 setInputType 兜底
         }
-        // 点输入框时**只切换输入目标**，不要把焦点抢走。
-        //
-        // 早先这里调用 focusKeypad() 把焦点送到第一个数字键，结果是：
-        // 用户点「手机号」框 → 焦点跳到键盘 → 之后用 adb/遥控器直接打字
-        // 时字符进了 EditText 但光标不在，看起来像「没输进去」。
-        // 正确做法是保持 EditText 可聚焦、由它接收字符，键盘上的点击
-        // 负责追加（onKeypadKey 直接改 setText，不依赖焦点）。
+        // 按确定进入数字盘；仅用方向键经过输入框时保留输入框焦点。
+        // 数字盘获得焦点后，dispatchKeyEvent 仍将实体数字键送到当前输入目标。
         e.setOnClickListener(v -> {
             if (e == mobileInput) {
                 showKeypad(0);
             } else if (e == codeInput) {
                 showKeypad(1);
             }
+            focusKeypad();
         });
     }
 
@@ -813,6 +838,8 @@ public class AccountActivity extends TvActivity {
 
     /** 内置数字键（按遥控器方向键移动）。 */
     private final java.util.List<TextView> keypadKeys = new java.util.ArrayList<>();
+    private final java.util.List<java.util.List<View>> keypadGrid = new java.util.ArrayList<>();
+    private TextView keypadTargetLabel;
 
     /**
      * 内置数字面板：0-9 + 删除 + 清空。
@@ -824,14 +851,16 @@ public class AccountActivity extends TvActivity {
     private void buildKeypad() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(0, dp(8), 0, 0);
+        keypadTargetLabel = TvUi.text(this, "正在输入：手机号", 13, TvUi.DIM);
+        keypadTargetLabel.setPadding(0, 0, 0, dp(8));
+        box.addView(keypadTargetLabel);
 
         // 目标切换行
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setGravity(Gravity.CENTER_VERTICAL);
-        TextView tm = keypadTargetBtn("输入手机号", 0);
-        TextView tc = keypadTargetBtn("输入验证码", 1);
+        TextView tm = keypadTargetBtn("手机号", 0);
+        TextView tc = keypadTargetBtn("验证码", 1);
         tabs.addView(tm, keypadTabLp());
         tabs.addView(tc, keypadTabLp());
         keypadTargetBtns[0] = tm;
@@ -841,6 +870,7 @@ public class AccountActivity extends TvActivity {
         // 电视上没有「返回键收起输入法」这种约定（我们用的是自绘面板），
         // 必须给一个明确的关闭入口，否则键盘只能靠离开输入框才消失。
         TextView close = new TextView(this);
+        close.setId(View.generateViewId());
         close.setText("收起");
         close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         close.setTextColor(0xFFCFCFCF);
@@ -848,27 +878,24 @@ public class AccountActivity extends TvActivity {
         close.setFocusable(true);
         close.setClickable(true);
         close.setBackground(TvFocus.stateBg(this, 8,
-                0xFF2A2A2A, 0xFF3A2020, 0xFF3A3A3A, TvFocus.ACCENT));
+                TvUi.SURFACE, TvFocus.FOCUSED, 0xFF324259, TvFocus.ACCENT));
         close.setOnClickListener(v -> hideKeypad());
-        LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(dp(88), dp(28));
+        LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(0, dp(36), 1f);
         clp2.setMargins(0, 0, 0, dp(6));
         tabs.addView(close, clp2);
         keypadClose = close;
 
         box.addView(tabs);
 
-        // 数字键盘：5 列 2 行（0-9），第 3 行放 清空/删除/确定
-        //
-        // 为什么 5 列：电视是 16:9 宽屏，横向空间富余、纵向极其紧张。
-        // 实测 1080p 下手机号+验证码两行表单已经吃掉约 55% 高度，
-        // 留给键盘的只有 ~3 行。5 列 2 行 + 1 行操作键刚好放得下；
-        // 3 列 4 行会让最后一行永远在屏幕外（遥控器能走到但看不见）。
+        // 常见的电话数字盘顺序；左侧表单与右侧数字盘同时完整可见。
         String[][] rows = {
-                {"1", "2", "3", "4", "5"},
-                {"6", "7", "8", "9", "0"},
-                {"清空", "删除", "确定"},
+                {"1", "2", "3"},
+                {"4", "5", "6"},
+                {"7", "8", "9"},
+                {"清空", "0", "删除"},
+                {"完成输入"},
         };
-        final java.util.List<java.util.List<View>> grid = new java.util.ArrayList<>();
+        final java.util.List<java.util.List<View>> grid = keypadGrid;
         for (String[] r : rows) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -898,20 +925,23 @@ public class AccountActivity extends TvActivity {
                 v.setNextFocusLeftId(left.getId());
                 v.setNextFocusRightId(right.getId());
                 v.setNextFocusUpId(up.getId());
-                if (down != null) {
-                    v.setNextFocusDownId(down.getId());
-                }
+                v.setNextFocusDownId(down == null ? v.getId() : down.getId());
             }
         }
         // 目标切换按钮：向上回到输入框，向下进键盘第一行
         TvFocus.ensureId(tm, 0x7F0FF001);
         TvFocus.ensureId(tc, 0x7F0FF002);
         tm.setNextFocusRightId(tc.getId());
+        tc.setNextFocusRightId(close.getId());
         tc.setNextFocusLeftId(tm.getId());
+        close.setNextFocusLeftId(tc.getId());
+        close.setNextFocusRightId(close.getId());
         tm.setNextFocusDownId(grid.get(0).get(0).getId());
         tc.setNextFocusDownId(grid.get(0).get(2).getId());
-        tm.setNextFocusUpId(mobileInput.getId());
-        tc.setNextFocusUpId(codeInput.getId());
+        close.setNextFocusDownId(grid.get(0).get(2).getId());
+        tm.setNextFocusUpId(qrModeBtn.getId());
+        tc.setNextFocusUpId(qrModeBtn.getId());
+        close.setNextFocusUpId(qrModeBtn.getId());
 
         keypadHost.addView(box);
         selectKeypadTarget(0);
@@ -923,23 +953,25 @@ public class AccountActivity extends TvActivity {
 
     private TextView keypadTargetBtn(String text, final int idx) {
         TextView t = new TextView(this);
+        t.setId(View.generateViewId());
         t.setText(text);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         t.setGravity(Gravity.CENTER);
         t.setFocusable(true);
         t.setClickable(true);
-        t.setOnClickListener(v -> selectKeypadTarget(idx));
+        t.setOnClickListener(v -> {selectKeypadTarget(idx); focusKeypad();});
         return t;
     }
 
     private LinearLayout.LayoutParams keypadTabLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(120), dp(28));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
         lp.setMargins(0, 0, dp(8), dp(6));
         return lp;
     }
 
     private TextView keypadKey(String label) {
         TextView t = new TextView(this);
+        t.setId(View.generateViewId());
         t.setText(label);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         t.setTextColor(Color.WHITE);
@@ -947,33 +979,31 @@ public class AccountActivity extends TvActivity {
         t.setFocusable(true);
         t.setClickable(true);
         t.setBackground(TvFocus.stateBg(this, 8,
-                0xFF1C1C1C, 0xFF3A2020, 0xFF2A2A2A, TvFocus.ACCENT));
+                0xFF202F44, TvFocus.FOCUSED, 0xFF324259, TvFocus.ACCENT));
         t.setOnFocusChangeListener((v, has) -> v.setElevation(has ? dp(6) : 0));
         t.setOnClickListener(v -> onKeypadKey(label));
         return t;
     }
 
     private LinearLayout.LayoutParams keypadKeyLp() {
-        // 高度 34dp：这是「全部内容一屏放下」的实测边界。
-        // 手机号/验证码两行表单 + 三行键盘 + 标题栏，1080p 下总高必须
-        // <= 安全区高度（约 620dp）。34dp × 3 行 = 102dp 刚好。
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(74), dp(34));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(compactLogin ? 42 : 46), 1f);
         lp.setMargins(0, 0, dp(6), dp(5));
         return lp;
     }
 
     private void selectKeypadTarget(int idx) {
         keypadTarget = idx;
+        if (keypadTargetLabel != null) keypadTargetLabel.setText(idx == 0 ? "正在输入：手机号" : "正在输入：验证码");
         for (int i = 0; i < keypadTargetBtns.length; i++) {
             if (keypadTargetBtns[i] == null) {
                 continue;
             }
             boolean on = i == idx;
-            keypadTargetBtns[i].setTextColor(on ? Color.WHITE : 0xFF8A8A8A);
+            keypadTargetBtns[i].setTextColor(on ? TvUi.TEXT : TvUi.DIM);
             keypadTargetBtns[i].setBackground(TvFocus.stateBg(this, 8,
-                    on ? 0xFF2C1414 : 0x00000000,
-                    on ? 0xFF3A2020 : 0x00000000,
-                    on ? TvFocus.ACCENT : 0x00000000,
+                    on ? 0xFF243447 : 0x00000000,
+                    TvFocus.FOCUSED,
+                    0x00000000,
                     TvFocus.ACCENT));
         }
         // 只更新高亮，不主动 requestFocus。
@@ -991,6 +1021,40 @@ public class AccountActivity extends TvActivity {
         }
     }
 
+    /** Cross-column links follow the positions actually laid out on the screen. */
+    private void wireKeypadFocus() {
+        if (keypadGrid.isEmpty() || openKeypadBtn == null || !keypadShown) return;
+        java.util.List<View> fields = new java.util.ArrayList<>();
+        for (View field : java.util.Arrays.asList(mobileInput, sendCodeBtn, codeInput, loginBtn, openKeypadBtn, importAccountBtn)) {
+            if (field.isShown() && field.isEnabled()) fields.add(field);
+        }
+        java.util.List<View> edge = new java.util.ArrayList<>();
+        edge.add(keypadTargetBtns[0]);
+        for (java.util.List<View> row : keypadGrid) edge.add(row.get(0));
+        for (View field : fields) field.setNextFocusRightId(nearestVertical(field, edge).getId());
+        for (View key : edge) key.setNextFocusLeftId(nearestVertical(key, fields).getId());
+        java.util.List<View> tabs = java.util.Arrays.asList(keypadTargetBtns[0], keypadTargetBtns[1], keypadClose);
+        for (int column=0; column<keypadGrid.get(0).size(); column++) {
+            keypadGrid.get(0).get(column).setNextFocusUpId(tabs.get(column).getId());
+            tabs.get(column).setNextFocusDownId(keypadGrid.get(0).get(column).getId());
+        }
+    }
+
+    private View nearestVertical(View source, java.util.List<View> candidates) {
+        int[] origin = new int[2];
+        source.getLocationOnScreen(origin);
+        int y = origin[1] + source.getHeight()/2;
+        View nearest = candidates.get(0);
+        int best = Integer.MAX_VALUE;
+        for (View candidate : candidates) {
+            int[] location = new int[2];
+            candidate.getLocationOnScreen(location);
+            int distance = Math.abs(location[1]+candidate.getHeight()/2-y);
+            if (distance < best) {nearest=candidate;best=distance;}
+        }
+        return nearest;
+    }
+
     private void onKeypadKey(String label) {
         if (Account.load(this).loggedIn() || !loginForm.isShown()) { clearKeypad(); return; }
         EditText target = keypadTarget == 0 ? mobileInput : codeInput;
@@ -998,9 +1062,9 @@ public class AccountActivity extends TvActivity {
             return;
         }
         String cur = target.getText().toString();
-        if ("确定".equals(label)) {
-            // 遥控器上按「确定」直接提交登录，省得再挪到右侧按钮
-            doLogin();
+        if ("完成输入".equals(label) || "确定".equals(label)) {
+            hideKeypad();
+            (keypadTarget == 0 ? sendCodeBtn : loginBtn).requestFocus();
             return;
         }
         if ("删除".equals(label)) {
@@ -1022,10 +1086,6 @@ public class AccountActivity extends TvActivity {
         }
         target.setText(cur + label);
         target.setSelection(target.getText().length());
-        // 手机号填满 11 位自动跳到验证码
-        if (keypadTarget == 0 && target.getText().length() == 11) {
-            selectKeypadTarget(1);
-        }
     }
 
     private TextView avatarBubble(String ch) {
@@ -1134,6 +1194,7 @@ public class AccountActivity extends TvActivity {
         sendCodeBtn.setText(seconds == 0 ? "获取验证码" : seconds + "s");
         sendCodeBtn.setEnabled(!smsBusy && seconds == 0);
         loginBtn.setEnabled(!smsBusy);
+        wireLoginFocus();
         if (foreground && !qrMode && seconds > 0) sendCodeBtn.postDelayed(smsCountdown, 1000L);
     }
 
@@ -1598,8 +1659,42 @@ public class AccountActivity extends TvActivity {
     @Override protected void onStop(){stopQrLogin();super.onStop();}
     @Override protected void onDestroy(){stopQrLogin();if(library!=null)library.unobserve(libraryUpdated);super.onDestroy();}
 
+    @Override protected boolean routeHorizontalFocusFromInput(EditText input) {
+        return input == mobileInput || input == codeInput;
+    }
+
+    private boolean keypadBackPressed;
+    private int keypadHardwareKey;
+
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        int hardwareCode = event.getKeyCode();
+        if (event.getAction() == android.view.KeyEvent.ACTION_UP && hardwareCode == keypadHardwareKey) {
+            keypadHardwareKey = 0;return true;
+        }
+        if (keypadShown && isInside(getCurrentFocus(), keypadHost)
+                && event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+            String label = null;
+            if (hardwareCode >= android.view.KeyEvent.KEYCODE_0 && hardwareCode <= android.view.KeyEvent.KEYCODE_9)
+                label = Integer.toString(hardwareCode - android.view.KeyEvent.KEYCODE_0);
+            else if (hardwareCode >= android.view.KeyEvent.KEYCODE_NUMPAD_0 && hardwareCode <= android.view.KeyEvent.KEYCODE_NUMPAD_9)
+                label = Integer.toString(hardwareCode - android.view.KeyEvent.KEYCODE_NUMPAD_0);
+            else if (hardwareCode == android.view.KeyEvent.KEYCODE_DEL) label = "删除";
+            if (label != null) {onKeypadKey(label);keypadHardwareKey=hardwareCode;return true;}
+        }
+        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK) {
+            if (keypadBackPressed && event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                keypadBackPressed=false;return true;
+            }
+            if (keypadShown && event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+                keypadBackPressed=true;hideKeypad();return true;
+            }
+        }
+        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN
+                && event.getKeyCode() == android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+                && !keypadShown && isInside(getCurrentFocus(), loginFields)) {
+            showKeypad(keypadTarget);focusKeypad();return true;
+        }
         if (keypadShown && Account.load(this).loggedIn()) { clearKeypad(); focusAccountAction(); }
         boolean handled = super.dispatchKeyEvent(event);
         if (event.getAction() == android.view.KeyEvent.ACTION_UP && keypadShown) {

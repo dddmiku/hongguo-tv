@@ -24,7 +24,7 @@ public abstract class TvActivity extends Activity {
         if(event.getAction()==KeyEvent.ACTION_UP&&event.getKeyCode()==routedKey){routedKey=0;return true;}
         if(event.getAction()==KeyEvent.ACTION_DOWN){
             View focused=getCurrentFocus();int code=event.getKeyCode(),target=View.NO_ID;
-            if(focused!=null&&!(focused instanceof EditText&&(code==KeyEvent.KEYCODE_DPAD_LEFT||code==KeyEvent.KEYCODE_DPAD_RIGHT))){
+            if(focused!=null&&!(focused instanceof EditText&&!routeHorizontalFocusFromInput((EditText)focused)&&(code==KeyEvent.KEYCODE_DPAD_LEFT||code==KeyEvent.KEYCODE_DPAD_RIGHT))){
                 switch(code){case KeyEvent.KEYCODE_DPAD_UP:target=focused.getNextFocusUpId();break;case KeyEvent.KEYCODE_DPAD_DOWN:target=focused.getNextFocusDownId();break;case KeyEvent.KEYCODE_DPAD_LEFT:target=focused.getNextFocusLeftId();break;case KeyEvent.KEYCODE_DPAD_RIGHT:target=focused.getNextFocusRightId();break;}
                 View next=target==View.NO_ID?null:getWindow().getDecorView().findViewById(target);
                 if(next!=null&&next.isShown()&&next.isEnabled()&&next.requestFocus()){routedKey=code;return true;}
@@ -32,5 +32,7 @@ public abstract class TvActivity extends Activity {
         }
         return super.dispatchKeyEvent(event);
     }
+    /** Forms with their own remote keypad can use horizontal focus; search inputs retain caret keys. */
+    protected boolean routeHorizontalFocusFromInput(EditText input) { return false; }
     private void immersive(){getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);}
 }
