@@ -4,7 +4,7 @@
 
 **[下载 TV 安装包](https://github.com/dddmiku/hongguo-tv/releases/latest)** · [遥控器操作](#遥控器操作) · [问题反馈](https://github.com/dddmiku/hongguo-tv/issues) · [电脑版](https://github.com/dddmiku/hongguo-desktop)
 
-当前安装包适用于 **ARM64** 设备；旧版用户请覆盖安装，保留账号、历史、追剧和设置。
+当前安装包同时支持 **64 位 ARM 和 32 位 ARM** 设备。旧版用户请覆盖安装，保留账号、历史、追剧和设置。
 
 ## 界面预览
 
