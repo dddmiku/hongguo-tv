@@ -167,7 +167,12 @@ public final class AccountApi {
         return QrMobileVerifier.verify(candidate, (path, query, session) -> {
             String url=contentUrl(path,query);
             Map<String,String> headers=contentHeaders(session);
-            headers.putAll(signer.sign(url,headers));
+            try {
+                headers.putAll(signer.sign(url,headers));
+            } catch (IOException localFailure) {
+                throw new QrLoginManager.QrException("QR_LOCAL_COMPONENT_UNAVAILABLE",
+                        "手机已确认，电视账号组件不可用。请更新应用，并确认设备支持 ARM 应用", false);
+            }
             return OfficialQrTransport.readMobile(url,headers);
         });
     }

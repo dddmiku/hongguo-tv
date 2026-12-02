@@ -112,6 +112,18 @@ public class AccountQrUiDeviceTest extends InstrumentationTestCase {
         assertTrue(((View)field("qrRefreshBtn")).isEnabled());
     }
 
+    public void testPhoneConfirmedHidesUsedQrAndReportsTvVerificationFailure()throws Exception {
+        scanMode();state("waiting","等待扫码",image());
+        invoke("renderQrState",new Class<?>[]{QrLoginManager.State.class},new QrLoginManager.State(
+                "synthetic-local-attempt","verifying","正在连接账号",0,null));
+        assertNull(((ImageView)field("qrImage")).getDrawable());
+        assertEquals("手机已确认",((TextView)field("qrPlaceholder")).getText().toString());
+        assertEquals("",((TextView)field("qrExpiryView")).getText().toString());
+        state("failed","电视账号组件不可用",null);
+        assertEquals("电视未完成登录",((TextView)field("qrPlaceholder")).getText().toString());
+        assertEquals("电视账号组件不可用",((TextView)field("qrStatusView")).getText().toString());
+    }
+
     public void testCleanupAndSmsModeRejectStaleQrImage()throws Exception {
         scanMode();state("waiting","等待手机扫码",image());
         invoke("stopQrLogin",new Class<?>[0]);

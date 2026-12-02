@@ -24,6 +24,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import cn.hongguo.tv.account.Account;
 import cn.hongguo.tv.api.Api;
+import cn.hongguo.tv.api.FeaturedCatalog;
 import cn.hongguo.tv.cache.CatalogRepository;
 import cn.hongguo.tv.cache.LibraryRepository;
 import cn.hongguo.tv.cache.WatchRecord;
@@ -50,6 +51,8 @@ public class MainActivity extends TvActivity {
     private int page,genre,offset;
     private String theme="",sort="hot_score",themeName="全部题材";
     private int generation;
+    private int pendingHomeRails;
+    private boolean homeUpdated, homeFailed;
     private boolean initiallyFocused,userNavigated,loadingMore;
     private boolean moreAvailable;
     private boolean resumed;
@@ -102,19 +105,69 @@ public class MainActivity extends TvActivity {
     }
 
     private void load(boolean refresh){
-        final int request=++generation,selectedGenre=genre;final String selectedTheme=theme,selectedSort=sort;final int selectedPage=page;
+        final int request=++generation,selectedGenre=genre;final String selectedTheme=page==0?"":theme;final int selectedPage=page;
         offset=0;loadingMore=false;moreAvailable=false;sections.clear();
         String[] ordering=page==0?new String[]{"hot_score","online_time"}:new String[]{sort};
-        for(String order:ordering){List<Api.Series> hit=catalogs.cached(genre,page==0?"":theme,order);if(!hit.isEmpty())sections.put(order,hit);}
+        pendingHomeRails=selectedPage==0?ordering.length:0;
+        homeUpdated=false;
+        homeFailed=false;
+        for(String order:ordering){
+            List<Api.Series> hit=catalogs.cached(genre,selectedTheme,order);
+            if(selectedPage==0 && "hot_score".equals(order)) {
+                List<Api.Series> featured=catalogs.cached(genre,"","featured_hot");
+                if(!featured.isEmpty())hit=featured;
+            }
+            if(!hit.isEmpty())sections.put(order,hit);
+        }
         render();setStatus(sections.isEmpty()?"正在找好故事…":"片单已就绪，正在刷新。");
         for(String order:ordering)loaders.execute(()->{
             try{
-                Api.BrowsePage batch=api.browse(selectedGenre,selectedPage==0?"":selectedTheme,order,0,18);
-                List<Api.Series> items=batch.items;
-                if(!items.isEmpty())catalogs.save(selectedGenre,selectedPage==0?"":selectedTheme,order,items);
-                runOnUiThread(()->{if(request!=generation||isDestroyed())return;if(selectedPage==1){offset=batch.nextOffset;moreAvailable=batch.hasMore;}if(!items.isEmpty()||batch.hasMore)sections.put(order,items);render();setStatus(items.isEmpty()?"这个分类暂时没有内容，试试其他题材。":selectedPage==0?"精选好剧 · "+GENRES[selectedGenre]:GENRES[selectedGenre]+" · "+themeName);});
-            }catch(Exception e){runOnUiThread(()->{if(request==generation&&!isDestroyed()){setStatus(sections.isEmpty()?"片单暂时加载失败，按下方重试。":"暂时无法刷新，已保留当前片单。" );render();}});}
+                if(selectedPage==0){
+                    boolean hot="hot_score".equals(order);
+                    FeaturedCatalog.Source primary=()->loadFeaturedCategory(selectedGenre,order);
+                    List<Api.Series> items=hot?FeaturedCatalog.hot(primary,()->FeaturedCatalog.officialHot(selectedGenre)):primary.read();
+                    if(!items.isEmpty())catalogs.save(selectedGenre,"",hot?"featured_hot":order,items);
+                    runOnUiThread(()->{
+                        if(request!=generation||isDestroyed())return;
+                        if(!items.isEmpty())sections.put(order,items);
+                        finishHomeRail(selectedGenre,!items.isEmpty(),false);
+                    });
+                }else{
+                    Api.BrowsePage batch=api.browse(selectedGenre,selectedTheme,order,0,18);
+                    if(!batch.items.isEmpty())catalogs.save(selectedGenre,selectedTheme,order,batch.items);
+                    runOnUiThread(()->{
+                        if(request!=generation||isDestroyed())return;
+                        offset=batch.nextOffset;
+                        moreAvailable=batch.hasMore;
+                        if(!batch.items.isEmpty()||batch.hasMore)sections.put(order,batch.items);
+                        render();
+                        setStatus(batch.items.isEmpty()?"这个分类暂时没有内容，试试其他题材。":GENRES[selectedGenre]+" · "+themeName);
+                    });
+                }
+            }catch(Exception e){runOnUiThread(()->{
+                if(request!=generation||isDestroyed())return;
+                if(selectedPage==0){finishHomeRail(selectedGenre,false,true);return;}
+                setStatus(sections.isEmpty()?"片单暂时加载失败，按下方重试。":"暂时无法刷新，已保留当前片单。");
+                render();
+            });}
         });
+    }
+
+    List<Api.Series> loadFeaturedCategory(int selectedGenre, String order) throws java.io.IOException {
+        return api.browse(selectedGenre, "", order, 0, 18).items;
+    }
+
+    private void finishHomeRail(int selectedGenre, boolean hasNewItems, boolean failed){
+        pendingHomeRails--;
+        homeUpdated|=hasNewItems;
+        homeFailed|=failed;
+        render();
+        if(homeUpdated)setStatus("精选好剧 · "+GENRES[selectedGenre]);
+        else if(pendingHomeRails==0){
+            if(!sections.isEmpty())setStatus("已保留当前片单。");
+            else if(homeFailed)setStatus("片单暂时加载失败，按下方重试。");
+            else setStatus("这个分类暂时没有内容，稍后可重试。");
+        }
     }
 
     private void render(){
@@ -130,7 +183,7 @@ public class MainActivity extends TvActivity {
             if(hot!=null&&!hot.isEmpty())rail("hot_score","正在热播",hot);
             if(fresh!=null&&!fresh.isEmpty())rail("online_time","新鲜上架",fresh);
         }
-        if(sections.isEmpty()){LinearLayout empty=TvUi.column(this);empty.setPadding(dp(28),dp(44),dp(28),dp(32));empty.setBackground(TvFocus.round(this,18,TvUi.SURFACE,0,0));empty.addView(TvUi.heading(this,"好故事正在路上",26));TextView message=TvUi.text(this,"首次加载需要连接内容服务，已有片单和本机历史可离线查看。",16,TvUi.DIM);message.setPadding(0,dp(12),0,dp(22));empty.addView(message);TextView retry=TvUi.button(this,"重新加载",true,()->load(true));retry.setTag("retry-catalog");empty.addView(retry);content.addView(empty);focusRows.add(java.util.Collections.singletonList(retry));if(firstAction==null)firstAction=retry;}
+        if(sections.isEmpty()){LinearLayout empty=TvUi.column(this);empty.setPadding(dp(28),dp(44),dp(28),dp(32));empty.setBackground(TvFocus.round(this,18,TvUi.SURFACE,0,0));empty.addView(TvUi.heading(this,"好故事正在路上",26));TextView message=TvUi.text(this,"浏览片单无需登录。请检查网络后重试，本机历史仍可离线查看。",16,TvUi.DIM);message.setPadding(0,dp(12),0,dp(22));empty.addView(message);TextView retry=TvUi.button(this,"重新加载",true,()->load(true));retry.setTag("retry-catalog");empty.addView(retry);content.addView(empty);focusRows.add(java.util.Collections.singletonList(retry));if(firstAction==null)firstAction=retry;}
         TvFocus.linkRows(focusRows);linkNavigation();
         if(!focusRows.isEmpty())for(View v:focusRows.get(0))v.setNextFocusUpId(navigation.get(page).getId());
         content.post(()->{if(isDestroyed())return;if(contentFocus&&focusTag!=null){View restored=content.findViewWithTag(focusTag);if(restored!=null){restored.requestFocus();scroll.scrollTo(0,scrollY);}else if(firstAction!=null)firstAction.requestFocus();}else if(!initiallyFocused&&!userNavigated&& !sections.isEmpty()&&firstAction!=null){firstAction.requestFocus();initiallyFocused=true;}else scroll.scrollTo(0,scrollY);});

@@ -78,13 +78,10 @@ public class AccountActivity extends TvActivity {
         @Override public void run() {
             if (!foreground || !qrMode || qrExpiresAt <= 0 || isQrTerminal(qrStatus)) return;
             long seconds = Math.max(0, (qrExpiresAt - System.currentTimeMillis() + 999) / 1000);
-            qrExpiryView.setText(seconds > 0 ? "二维码有效期 · " + seconds + " 秒" : "二维码已过期，请刷新");
+            qrExpiryView.setText(seconds > 0 ? "二维码有效期 · " + seconds + " 秒" : "正在确认最后一次扫码结果…");
             if (seconds <= 0) {
-                stopQrLogin();
-                qrStatus = "expired";
-                qrStatusView.setText("二维码已过期，请刷新后重新扫码");
-                qrPlaceholder.setText("二维码已过期");
-                qrRefreshBtn.requestFocus();
+                clearQrImage();
+                qrPlaceholder.setText("二维码已到期");
                 return;
             }
             qrExpiryView.postDelayed(this, 1000);
@@ -373,6 +370,7 @@ public class AccountActivity extends TvActivity {
     private void renderQrState(QrLoginManager.State state) {
         if (!qrMode || isDestroyed()) return;
         qrAttemptId = state.id;
+        boolean wasVerifying = "verifying".equals(qrStatus);
         qrStatus = state.status;
         qrStatusView.setText(state.message);
         qrExpiresAt = state.expiresAt;
@@ -384,9 +382,15 @@ public class AccountActivity extends TvActivity {
             library.sync(true);
             return;
         }
-        if (state.terminal()) {
+        if ("verifying".equals(state.status)) {
             clearQrImage();
-            qrPlaceholder.setText("expired".equals(state.status) ? "二维码已过期" : "cancelled".equals(state.status) ? "已取消扫码登录" : "二维码暂时不可用");
+            qrPlaceholder.setText("手机已确认");
+            qrExpiryView.setText("");
+        } else if (state.terminal()) {
+            clearQrImage();
+            if ("expired".equals(state.status)) qrPlaceholder.setText("二维码已过期");
+            else if ("cancelled".equals(state.status)) qrPlaceholder.setText("已取消扫码登录");
+            else qrPlaceholder.setText(wasVerifying ? "电视未完成登录" : "二维码暂时不可用");
             qrExpiryView.setText("expired".equals(state.status) ? "请刷新二维码后重试" : "");
         } else if (state.imageBytes != null && !showQrImage(state.imageBytes)) {
             stopQrLogin();

@@ -117,8 +117,10 @@ public final class QrLoginManager implements AutoCloseable {
         try {
             JSONObject data=attempt.transport.poll(attempt.ticket);
             String status=data.optString("status","");
+            boolean confirmed="confirmed".equals(status)||"3".equals(status);
             synchronized(lock) {
-                if(!valid(attempt))return;
+                // A poll sent before expiry can return the server's confirmation after expiry.
+                if(confirmed ? !stillOwned(attempt) : !valid(attempt))return;
                 if("new".equals(status)||"1".equals(status)) {
                     emit(attempt,"waiting","使用红果短剧 App 扫码登录",null);
                 } else if("scanned".equals(status)||"2".equals(status)) {
@@ -127,7 +129,10 @@ public final class QrLoginManager implements AutoCloseable {
                     finish(attempt,"expired","二维码已失效，请刷新二维码");return;
                 } else if("cancelled".equals(status)||"rejected".equals(status)||"6".equals(status)) {
                     finish(attempt,"cancelled","已取消扫码登录，请刷新二维码重试");return;
-                } else if("confirmed".equals(status)||"3".equals(status)) {
+                } else if(confirmed) {
+                    // The QR is consumed. Bound account verification independently of its display lifetime.
+                    attempt.ticket=null;
+                    attempt.deadline=clock.elapsed()+120_000;
                     emit(attempt,"verifying","手机已确认，正在连接历史与收藏",null);
                 } else if("4".equals(status)) {
                     byte[] image=OfficialQrTransport.image(data.optString("qrcode",""));
@@ -138,10 +143,16 @@ public final class QrLoginManager implements AutoCloseable {
                 } else throw new QrException("QR_INVALID_RESPONSE","扫码登录状态异常，请刷新二维码",false);
                 if(!"verifying".equals(attempt.status)){scheduler.post(()->poll(attempt),1500);return;}
             }
-            Account candidate=attempt.transport.candidate(data);
-            synchronized(lock){if(!valid(attempt))return;attempt.candidate=candidate;}
-            verify(attempt);
+            authorize(attempt,data);
         }catch(Exception error){failed(attempt,error,"poll");}
+    }
+
+    private void authorize(Attempt attempt,JSONObject confirmation) {
+        try {
+            Account candidate=attempt.transport.candidate(confirmation);
+            synchronized(lock){if(!valid(attempt))return;attempt.candidate=candidate;}
+        }catch(Exception error){failed(attempt,error,"authorize");return;}
+        verify(attempt);
     }
 
     private void verify(Attempt attempt) {
@@ -164,21 +175,33 @@ public final class QrLoginManager implements AutoCloseable {
                     new QrException("QR_NETWORK","commit".equals(stage)?"扫码登录暂时无法完成，请刷新二维码重试":"网络暂时中断，正在重试",!"commit".equals(stage));
             if("ACCOUNT_CHANGED".equals(failure.code)){finish(attempt,"cancelled",failure.getMessage());return;}
             if("QR_EXPIRED".equals(failure.code)){finish(attempt,"expired","二维码已失效，请刷新二维码");return;}
+            if("authorize".equals(stage)&&failure.retryable) {
+                // Authorization redirects can be single-use. A fresh scan is required after an interrupted exchange.
+                finish(attempt,"failed","手机已确认，电视未完成授权，请刷新二维码后重新扫码");return;
+            }
             boolean canRetry=failure.retryable;
             if("create".equals(stage))canRetry=canRetry&&++attempt.createRetries<=3;
             if("verify".equals(stage))canRetry=canRetry&&++attempt.verifyRetries<=3;
             if(canRetry) {
-                emit(attempt,attempt.status,"网络暂时中断，正在重试",null);
+                emit(attempt,attempt.status,"verify".equals(stage)?"手机已确认，正在重试账号连接":"网络暂时中断，正在重试",null);
                 scheduler.post(()->{if("create".equals(stage))create(attempt);else if("verify".equals(stage))verify(attempt);else poll(attempt);},2000);
+            } else if(failure.retryable) {
+                finish(attempt,"failed","verify".equals(stage)?"手机已确认，电视未能连接账号。请检查网络后重新扫码":"暂时无法连接扫码服务，请检查网络后刷新二维码");
             } else finish(attempt,"failed",failure.getMessage());
         }
     }
 
-    private boolean valid(Attempt attempt) {
+    private boolean stillOwned(Attempt attempt) {
         if(closed||current!=attempt||isTerminal(attempt.status))return false;
         if(!attempt.origin.equals(bridge.identity())){finish(attempt,"cancelled","账号已切换，已取消之前的扫码登录");return false;}
-        if(clock.elapsed()>=attempt.deadline){finish(attempt,"expired","二维码已失效，请刷新二维码");return false;}
         return true;
+    }
+    private boolean valid(Attempt attempt) {
+        if(!stillOwned(attempt))return false;
+        if(clock.elapsed()<attempt.deadline)return true;
+        if("verifying".equals(attempt.status))finish(attempt,"failed","手机已确认，电视连接账号超时，请检查网络后重新扫码");
+        else finish(attempt,"expired","二维码已失效，请刷新二维码");
+        return false;
     }
     private static boolean isTerminal(String status) {
         return "confirmed".equals(status)||"expired".equals(status)||"cancelled".equals(status)||"failed".equals(status);
