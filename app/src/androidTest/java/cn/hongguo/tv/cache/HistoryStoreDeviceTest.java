@@ -4,6 +4,7 @@ import android.test.InstrumentationTestCase;
 import android.content.Context;
 import org.json.JSONObject;
 import cn.hongguo.tv.account.ProgressContract;
+import cn.hongguo.tv.api.Api;
 
 /** Real Android SQLite tests use a separate test database, never the viewer's library. */
 public class HistoryStoreDeviceTest extends InstrumentationTestCase {
@@ -51,4 +52,16 @@ public class HistoryStoreDeviceTest extends InstrumentationTestCase {
     public void testCloudTimeConflictAndMetadataPreservation(){WatchRecord local=record(7600000000000000003L,10,15000,1760000000003L);local.duration=179420;store.merge("viewer",local,true);WatchRecord remote=local.copy();remote.watchedAt--;remote.position=900;remote.title="";remote.cover="";remote.duration=0;store.merge("viewer",remote,false);assertEquals(15000L,store.find("viewer",local.seriesId).position);assertEquals(179420L,store.find("viewer",local.seriesId).duration);remote.watchedAt=local.watchedAt+1;remote.episode=1;remote.vid="7699861290088401945";store.merge("viewer",remote,false);assertEquals(1,store.find("viewer",local.seriesId).episode);assertEquals(0L,store.find("viewer",local.seriesId).duration);assertEquals(0,store.pending("viewer").size());}
     public void testRemovedEntryDoesNotReappearOnCloudRefresh(){WatchRecord r=record(7600000000000000004L,1,2000,1);store.merge("viewer",r,false);store.remove("viewer",r.seriesId);store.merge("viewer",r,false);assertEquals(0,store.count("viewer"));r.watchedAt=System.currentTimeMillis()+1;store.merge("viewer",r,true);assertEquals(1,store.count("viewer"));}
     public void testOfficialTwoStoreContractUsesOneRealTimestamp() throws Exception {WatchRecord r=record(7699859403758914622L,20,45035,1794000000000L);r.duration=179420;JSONObject history=ProgressContract.historyBody(r).getJSONArray("update_datas").getJSONObject(0),resume=ProgressContract.resumeBody(r).getJSONArray("books").getJSONObject(0);assertEquals(r.watchedAt,history.getLong("read_timestamp_ms"));assertEquals(r.watchedAt,resume.getLong("read_timestamp_ms"));assertEquals(45035L,resume.getLong("current_play_time"));assertEquals(r.vid,resume.getString("item_id"));assertEquals(r.seriesId,resume.getString("book_id"));assertEquals(20,resume.getInt("vid_index"));}
+    public void testWatchBadgesCoverFinishedProgressAndFamilySeasons(){
+        WatchRecord first=record(7600000000000000101L,30,100000,1760000000001L);first.title="星光第一季";first.total=30;first.duration=100000;
+        WatchRecord second=record(7600000000000000102L,5,10000,1760000000002L);second.title="星光第二季";second.total=80;second.duration=100000;
+        store.merge("badge-viewer",first,false);store.merge("badge-viewer",second,false);
+        Api.Series a=new Api.Series();a.seriesId=first.seriesId;a.title="星光第一季";a.episodeCount=30;
+        Api.Series b=new Api.Series();b.seriesId=second.seriesId;b.title="星光第二季";b.episodeCount=80;
+        Api.Series c=new Api.Series();c.seriesId="7600000000000000103";c.title="星光第三季";c.episodeCount=90;
+        java.util.Map<String,WatchBadge> badges=store.watchBadges("badge-viewer",java.util.Arrays.asList(a,b,c));
+        assertTrue(badges.get(a.seriesId).watched);assertTrue(badges.get(a.seriesId).finished);assertTrue(badges.get(a.seriesId).multiSeason);assertEquals(2,badges.get(a.seriesId).watchedSeason);
+        assertTrue(badges.get(b.seriesId).watched);assertFalse(badges.get(b.seriesId).finished);assertEquals(5,badges.get(b.seriesId).episode);assertEquals(80,badges.get(b.seriesId).totalEpisodes);assertEquals("看到第2季",WatchBadges.seasonText(badges.get(b.seriesId)));assertEquals("第5集/共80集",WatchBadges.progressText(badges.get(b.seriesId)));
+        assertFalse(badges.get(c.seriesId).watched);assertTrue(badges.get(c.seriesId).multiSeason);assertEquals("看到第2季",WatchBadges.seasonText(badges.get(c.seriesId)));assertEquals("看到第2季",WatchBadges.summary(badges.get(c.seriesId)));
+    }
 }

@@ -9,6 +9,7 @@ import java.util.List;
 /** Records the same real response delivered to the production rankings view. */
 public final class RankingsLiveFixtureActivity extends RankingsActivity {
     public volatile List<Api.Series> returned;
+    public volatile boolean finished;
 
     @Override protected void onCreate(Bundle saved) {
         if (!getPackageName().endsWith(".qa") || Account.load(this).loggedIn())
@@ -16,18 +17,19 @@ public final class RankingsLiveFixtureActivity extends RankingsActivity {
         super.onCreate(saved);
     }
 
-    @Override protected List<Api.Series> requestRank(String category, String board) throws Exception {
-        List<Api.Series> rows = super.requestRank(category, board);
-        returned = new ArrayList<>(rows);
-        return rows;
+    @Override protected RankSource openRankSource(String category, String board,
+                                                  String panel, String background) throws Exception {
+        final RankSource inner = super.openRankSource(category, board, panel, background);
+        return new RankSource() {
+            @Override public List<Api.Series> next(int limit) throws Exception {
+                return inner.next(limit);
+            }
+            @Override public boolean done() { return inner.done(); }
+        };
     }
 
-    @Override protected List<Api.Series> requestRank(String category, String board,
-                                                     String panel, String background) throws Exception {
-        if ((panel == null || panel.isEmpty()) && (background == null || background.isEmpty()))
-            return requestRank(category, board);
-        List<Api.Series> rows = super.requestRank(category, board, panel, background);
-        returned = new ArrayList<>(rows);
-        return rows;
+    @Override protected void onRankRowsChanged(boolean complete) {
+        returned = currentRows();
+        finished = complete;
     }
 }

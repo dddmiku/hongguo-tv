@@ -3,6 +3,7 @@ package cn.hongguo.tv.ui;
 import android.os.Bundle;
 import cn.hongguo.tv.account.Account;
 import cn.hongguo.tv.api.Api;
+import cn.hongguo.tv.cache.CatalogRepository;
 import java.io.File;
 import java.io.IOException;
 import java.util.Collections;
@@ -29,10 +30,9 @@ public final class FeaturedFallbackFixtureActivity extends MainActivity {
         if (!getPackageName().endsWith(".qa") || Account.load(this).loggedIn()) {
             throw new IllegalStateException("首页回退验收仅限访客 QA 包");
         }
-        File catalog = new File(getCacheDir(), "catalog-v1");
+        CatalogRepository catalog = new CatalogRepository(this);
         for (String rail : new String[]{"hot_score", "online_time", "featured_hot"}) {
-            File snapshot = new File(catalog, "0--" + rail + ".json");
-            if (snapshot.exists() && !snapshot.delete()) throw new IllegalStateException("首页验收快照无法重置");
+            catalog.remove(0, "", rail);
         }
         super.onCreate(saved);
     }

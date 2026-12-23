@@ -26,7 +26,8 @@ public final class RankingsFixtureActivity extends RankingsActivity {
         super.onCreate(saved);
     }
 
-    @Override protected List<Api.Series> requestRank(String category, String board) throws Exception {
+    @Override protected RankSource openRankSource(String category, String board,
+                                                  String panel, String background) throws Exception {
         requests.add(category + "/" + board);
         if ("new".equals(board)) {
             int attempt = newAttempts.incrementAndGet();
@@ -35,13 +36,13 @@ public final class RankingsFixtureActivity extends RankingsActivity {
                 try {
                     if (!releaseSlow.await(10, TimeUnit.SECONDS)) throw new IOException("受控等待超时");
                     if (failSlow) throw new IOException("旧榜单的受控错误");
-                    return result("旧榜单结果");
+                    return listRankSource(result("旧榜单结果"));
                 } finally { slowFinished.countDown(); }
             }
             if (failNewOnce && attempt == 1) throw new IOException("受控加载失败");
-            if (emptyNew) return Collections.emptyList();
+            if (emptyNew) return listRankSource(Collections.emptyList());
         }
-        return result(category + "/" + board);
+        return listRankSource(result(category + "/" + board));
     }
 
     private List<Api.Series> result(String title) {

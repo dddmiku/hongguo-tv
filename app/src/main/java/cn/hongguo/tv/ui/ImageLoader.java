@@ -2,6 +2,7 @@ package cn.hongguo.tv.ui;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import cn.hongguo.tv.cache.CoverDiskCache;
 
 /**
  * 极简图片加载器：内存 LRU + 在途请求合并 + ImageView 弱引用订阅。
@@ -51,8 +53,9 @@ final class ImageLoader {
 
     private static final class PendingImage {
         final String url;
+        final Context appContext;
         final List<WeakReference<ImageView>> views = new ArrayList<>();
-        PendingImage(String url) { this.url = url; }
+        PendingImage(String url, Context appContext) { this.url = url; this.appContext = appContext; }
         void subscribe(ImageView view) {
             boolean subscribed = false;
             for (Iterator<WeakReference<ImageView>> iterator = views.iterator(); iterator.hasNext();) {
@@ -88,7 +91,8 @@ final class ImageLoader {
             if (hit != null) { view.setImageBitmap(hit); return; }
             PendingImage existing = PENDING.get(url);
             if (existing != null) { existing.subscribe(view); return; }
-            request = new PendingImage(url);
+            Context context = view.getContext();
+            request = new PendingImage(url, context == null ? null : context.getApplicationContext());
             request.subscribe(view);
             PENDING.put(url, request);
         }
@@ -104,7 +108,11 @@ final class ImageLoader {
         try {
             // Other work may have filled the cache while this task waited in the pool.
             bitmap = CACHE.get(request.url);
-            if (bitmap == null) bitmap = fetch(request.url);
+            if (bitmap == null) bitmap = CoverDiskCache.get(request.appContext, request.url);
+            if (bitmap == null) {
+                bitmap = fetch(request.url);
+                if (bitmap != null) CoverDiskCache.put(request.appContext, request.url, bitmap);
+            }
             if (bitmap != null) CACHE.put(request.url, bitmap);
         } catch (Throwable failure) {
             Log.d(TAG, "封面任务失败：" + failure.getClass().getSimpleName());

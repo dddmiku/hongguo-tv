@@ -6,14 +6,22 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import cn.hongguo.tv.account.Account;
 import cn.hongguo.tv.api.Api;
 
 /** Durable account libraries. Paging limits the view, never the stored history. */
 public final class HistoryStore extends SQLiteOpenHelper {
     private static HistoryStore instance;
+    private static final class BadgeSnapshot {
+        final Map<String, WatchBadges.Row> rows = new HashMap<>();
+        final Map<String, Set<Integer>> families = new HashMap<>();
+    }
+    private final Map<String, BadgeSnapshot> badgeSnapshots = new HashMap<>();
     public static synchronized HistoryStore get(Context context) {
         if (instance == null) {
             instance = new HistoryStore(context.getApplicationContext(), "hg_library.db");
@@ -92,12 +100,14 @@ public final class HistoryStore extends SQLiteOpenHelper {
         ContentValues v = values(r); v.put("owner",owner); v.put("pending",pending);
         db.insertWithOnConflict("history",null,v,SQLiteDatabase.CONFLICT_REPLACE);
         if (local) db.delete("removed","owner=? AND sid=?",new String[]{owner,r.seriesId});
+        badgeSnapshots.remove(owner);
     }
 
     public synchronized void mergeAll(String owner, List<WatchRecord> rows) {
         SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
         try { for (WatchRecord r : rows) merge(owner,r,false); db.setTransactionSuccessful(); }
         finally { db.endTransaction(); }
+        badgeSnapshots.remove(owner);
     }
 
     public synchronized List<WatchRecord> page(String owner, String query, int offset, int size) {
@@ -144,6 +154,7 @@ public final class HistoryStore extends SQLiteOpenHelper {
             db.insertWithOnConflict("removed",null,v,SQLiteDatabase.CONFLICT_REPLACE);
             db.delete("history","owner=? AND sid=?",new String[]{owner,sid}); db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
+        badgeSnapshots.remove(owner);
     }
 
     public synchronized List<Api.Series> favorites(String owner) {
@@ -185,6 +196,53 @@ public final class HistoryStore extends SQLiteOpenHelper {
             }
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
+        badgeSnapshots.remove(owner);
+    }
+
+    /**
+     * Badge data for the currently visible catalog cards. The snapshot is per
+     * account and invalidated whenever this store writes history, so repeated
+     * renders do not rescan the whole history table.
+     */
+    public synchronized Map<String, WatchBadge> watchBadges(String owner, List<Api.Series> items) {
+        Map<String, WatchBadge> out = new HashMap<>();
+        if (owner == null || owner.isEmpty() || items == null || items.isEmpty()) return out;
+        BadgeSnapshot snapshot = badgeSnapshots.get(owner);
+        if (snapshot == null) {
+            snapshot = new BadgeSnapshot();
+            try (Cursor c = getReadableDatabase().rawQuery(
+                    "SELECT sid,title,episode,total,position,duration FROM history WHERE owner=?",
+                    new String[]{owner})) {
+                while (c.moveToNext()) {
+                    String sid = c.getString(0);
+                    if (sid == null || !sid.matches("[0-9]{8,19}")) continue;
+                    WatchBadges.Row row = new WatchBadges.Row();
+                    row.title = c.getString(1) == null ? "" : c.getString(1);
+                    row.episode = c.getInt(2);
+                    row.total = c.getInt(3);
+                    row.position = c.getLong(4);
+                    row.duration = c.getLong(5);
+                    snapshot.rows.put(sid, row);
+                    String key = WatchBadges.familyKey(row.title);
+                    if (key.isEmpty()) continue;
+                    Set<Integer> seasons = snapshot.families.get(key);
+                    if (seasons == null) {
+                        seasons = new HashSet<>();
+                        snapshot.families.put(key, seasons);
+                    }
+                    seasons.add(WatchBadges.seasonOf(row.title));
+                }
+            }
+            badgeSnapshots.put(owner, snapshot);
+        }
+        Set<String> seen = new HashSet<>();
+        for (Api.Series series : items) {
+            if (series == null || series.seriesId == null || !series.seriesId.matches("[0-9]{8,19}")) continue;
+            if (!seen.add(series.seriesId)) continue;
+            WatchBadges.Query query = new WatchBadges.Query(series.seriesId, series.title, series.episodeCount);
+            out.put(series.seriesId, WatchBadges.compute(query, snapshot.rows.get(series.seriesId), snapshot.families));
+        }
+        return out;
     }
 
     private static WatchRecord record(Cursor c) {

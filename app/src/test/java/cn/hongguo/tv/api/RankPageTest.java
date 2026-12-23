@@ -463,4 +463,120 @@ public class RankPageTest {
         assertEquals("server-session", continuation.optString("session_id"));
         assertEquals("7", continuation.optString("rank_version"));
     }
+
+    @Test public void metricsParseExpectationReservationAndNeverRelabelSharesAsLikes() throws Exception {
+        JSONObject video = video()
+                .put("rec_text_item", new JSONObject().put("RecommendText", "1452万期待"))
+                .put("secondary_info_list", new JSONArray()
+                        .put(new JSONObject().put("content", "454.2万人预约"))
+                        .put(new JSONObject().put("rec_type", 0).put("content", "12.3万分享"))
+                        .put(new JSONObject().put("rec_type", 50).put("content", "4373万热度"))
+                        .put(new JSONObject().put("rec_type", 21).put("content", "评分8.6")));
+        Api.Series row = Api.rankPage(reply(new JSONArray().put(cell(video)), false, 1),
+                "short_play", 0).items.get(0);
+        assertEquals("1452万期待", row.expectText);
+        assertEquals("454.2万人预约", row.reserveText);
+        assertEquals("", row.likeText);
+        assertEquals("4373万热度", row.heatText);
+        assertEquals("8.6", row.score);
+        assertTrue(row.metricLine().contains("1452万期待"));
+        assertTrue(row.metricLine().contains("454.2万人预约"));
+        assertEquals("4373万热度", row.primaryMetric());
+
+        Api.Series onlyExpect = Api.rankPage(reply(new JSONArray().put(cell(video()
+                .put("rec_text_item", new JSONObject().put("RecommendText", "1452万期待")))),
+                false, 1), "short_play", 0).items.get(0);
+        assertEquals("1452万期待", onlyExpect.primaryMetric());
+    }
+
+    @Test public void browseCellHotValueFallsBackWhileSeasonAndHotNoiseStayOutOfTags() throws Exception {
+        JSONObject row = new JSONObject().put("series_id", "7708355462780947518").put("title", "测试")
+                .put("sub_title_list", new JSONArray()
+                        .put(new JSONObject().put("content", "第1季").put("data_type", 0))
+                        .put(new JSONObject().put("content", "1234.5万").put("data_type", 27))
+                        .put(new JSONObject().put("content", "奇幻").put("data_type", 3)));
+        JSONObject data = new JSONObject().put("video_data", new JSONArray().put(row));
+        Api.Series series = Api.browsePage(new JSONObject().put("code", 0).put("data", data), 0, 18)
+                .items.get(0);
+        assertEquals("1234.5万热度", series.heatText);
+        assertEquals(1, series.tags.size());
+        assertEquals("奇幻", series.tags.get(0));
+    }
+
+    @Test public void seasonLabelCastAndHotValueAreExcludedFromRankCategoryAndTags() throws Exception {
+        JSONObject video = video().put("sub_title_list", new JSONArray()
+                .put(new JSONObject().put("content", "第1季").put("data_type", 0))
+                .put(new JSONObject().put("content", "更新至第3季"))
+                .put(new JSONObject().put("content", "方洛").put("data_type", 23))
+                .put(new JSONObject().put("content", "奇幻").put("data_type", 3))
+                .put(new JSONObject().put("content", "红果热度值 4398万").put("data_type", 27)));
+        Api.Series row = Api.rankPage(reply(new JSONArray().put(cell(video)), false, 1),
+                "short_play", 0).items.get(0);
+        assertEquals("更新至第3季 · 奇幻", row.category);
+        assertEquals(1, row.tags.size());
+        assertEquals("奇幻", row.tags.get(0));
+    }
+
+    @Test public void rankCursorStreamsSmallBatchesAndContinuesWithTheSameSession() throws Exception {
+        List<String> urls = new ArrayList<>();
+        FakeTransport transport = new FakeTransport(url -> {
+            urls.add(url);
+            int offset = queryInt(url, "offset");
+            int page = offset / 10;
+            JSONArray cells = new JSONArray();
+            for (int i = 0; i < 10; i++) {
+                long id = 8800000000000000000L + page * 10 + i;
+                cells.put(cell(video().put("series_id", String.valueOf(id)).put("title", "榜单" + id)));
+            }
+            JSONObject data = new JSONObject().put("has_more", page < 4).put("next_offset", offset + 10)
+                    .put("session_id", "server-session").put("rank_version", "9")
+                    .put("cell_view", new JSONObject().put("cell_data", cells)
+                            .put("has_more", page < 4).put("next_offset", offset + 10));
+            return new Api.Reply(200, new JSONObject().put("code", 0).put("data", data).toString());
+        });
+        Api api = new Api(transport, null, () -> new String[]{"d", "i", "c", "", ""},
+                () -> Api.Credentials.EMPTY, (url, headers, body) -> { }, () -> 0L);
+        Api.RankCursor cursor = api.openRank("short_play", "hot", "", "");
+        List<Api.Series> first = cursor.next(10);
+        assertEquals(10, first.size());
+        assertEquals(1, first.get(0).rank);
+        assertFalse(cursor.done());
+        assertEquals(1, urls.size());
+
+        List<Api.Series> second = cursor.next(27);
+        assertTrue("a page granular batch may exceed the requested size", second.size() >= 27);
+        assertEquals(11, second.get(0).rank);
+        assertTrue(urls.get(1).contains("session_id=server-session"));
+        assertTrue(urls.get(1).contains("rank_version=9"));
+
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        for (Api.Series series : first) assertTrue(ids.add(series.seriesId));
+        for (Api.Series series : second) assertTrue(ids.add(series.seriesId));
+        int guard = 0;
+        while (!cursor.done() && guard++ < 10) {
+            for (Api.Series series : cursor.next(27)) assertTrue(ids.add(series.seriesId));
+        }
+        assertTrue(cursor.done());
+        assertTrue(cursor.next(27).isEmpty());
+        assertEquals(50, ids.size());
+        assertEquals(5, urls.size());
+    }
+
+    @Test public void rankCursorMarksEmptyOrSinglePageBoardsDone() throws Exception {
+        List<String> urls = new ArrayList<>();
+        FakeTransport transport = new FakeTransport(url -> {
+            urls.add(url);
+            JSONArray cells = new JSONArray().put(cell(video()));
+            return new Api.Reply(200, new JSONObject().put("code", 0).put("data",
+                    new JSONObject().put("cell_view", new JSONObject().put("cell_data", cells)
+                            .put("has_more", false).put("next_offset", 1))).toString());
+        });
+        Api api = new Api(transport, null, () -> new String[]{"d", "i", "c", "", ""},
+                () -> Api.Credentials.EMPTY, (url, headers, body) -> { }, () -> 0L);
+        Api.RankCursor cursor = api.openRank("series", "recommend", "", "");
+        assertEquals(1, cursor.next(10).size());
+        assertTrue(cursor.done());
+        assertTrue(cursor.next(10).isEmpty());
+        assertEquals(1, urls.size());
+    }
 }

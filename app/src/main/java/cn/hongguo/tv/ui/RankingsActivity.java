@@ -13,16 +13,28 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import cn.hongguo.tv.api.Api;
 import cn.hongguo.tv.cache.LibraryRepository;
+import cn.hongguo.tv.cache.WatchBadge;
+import cn.hongguo.tv.cache.WatchBadges;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /** Official rankings, with separate category and board controls for the remote. */
 public class RankingsActivity extends TvActivity {
     private static final int RANK_LIMIT = 99;
+    private static final int RANK_FIRST_BATCH = 10;
+    private static final int RANK_CONTINUE_BATCH = 27;
     private final ExecutorService loader = Executors.newFixedThreadPool(2);
     private final List<List<View>> focusRows = new ArrayList<>();
+    private final List<Api.Series> rows = new ArrayList<>();
+    private final Set<String> rowIds = new HashSet<>();
+    private Map<String, WatchBadge> badges = new HashMap<>();
     private Api api;
     private LibraryRepository library;
     private LinearLayout categories, boards;
@@ -35,6 +47,44 @@ public class RankingsActivity extends TvActivity {
     private String panel = "", background = "", panelName = "", backgroundName = "";
     private Api.RankPanel panelOptions = Api.RankPanel.EMPTY;
     private int generation;
+    private RankSource source;
+    private Future<?> rankTask;
+    private boolean rankLoading, moreFailed;
+
+    /** Incremental board reader; tests replace it to control each batch. */
+    protected interface RankSource {
+        List<Api.Series> next(int limit) throws Exception;
+        boolean done();
+    }
+
+    /** Controlled fixtures can serve one complete pre-built list as a single batch. */
+    protected static RankSource listRankSource(final List<Api.Series> items) {
+        final List<Api.Series> copy = new ArrayList<>(items == null
+                ? java.util.Collections.<Api.Series>emptyList() : items);
+        return new RankSource() {
+            private boolean served;
+            @Override public List<Api.Series> next(int limit) {
+                if (served) return new ArrayList<>();
+                served = true;
+                return new ArrayList<>(copy);
+            }
+            @Override public boolean done() { return served; }
+        };
+    }
+
+    protected RankSource openRankSource(String category, String board, String panel, String background)
+            throws Exception {
+        final Api.RankCursor cursor = api.openRank(category, board, panel, background);
+        return new RankSource() {
+            @Override public List<Api.Series> next(int limit) throws Exception { return cursor.next(limit); }
+            @Override public boolean done() { return cursor.done(); }
+        };
+    }
+
+    protected List<Api.Series> currentRows() { return new ArrayList<>(rows); }
+
+    /** Fixture hook: called on the UI thread after each rendered batch and at completion. */
+    protected void onRankRowsChanged(boolean complete) { }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -267,47 +317,139 @@ public class RankingsActivity extends TvActivity {
         final int request = ++generation;
         final String selectedCategory = category, selectedBoard = board;
         final String selectedPanel = panel, selectedBackground = background;
+        if (rankTask != null) rankTask.cancel(true);
+        source = null;
+        rankLoading = true;
+        moreFailed = false;
+        rows.clear();
+        rowIds.clear();
+        badges = new HashMap<>();
         boolean resultFocused = results.hasFocus();
         results.removeAllViews();
-        if (resultFocused) boards.findViewWithTag("rank-board:" + board).requestFocus();
+        if (resultFocused) {
+            View boardTab = boards.findViewWithTag("rank-board:" + board);
+            if (boardTab != null) boardTab.requestFocus();
+        }
         resultsScroll.scrollTo(0, 0);
         status.setText(label() + " · 正在加载…");
         linkFocus();
-        loader.execute(() -> {
+        rankTask = loader.submit(() -> {
             try {
-                List<Api.Series> rows = requestRank(selectedCategory, selectedBoard,
+                final RankSource opened = openRankSource(selectedCategory, selectedBoard,
                         selectedPanel, selectedBackground);
-                publish(request, () -> {
+                final List<Api.Series> first = opened.next(RANK_FIRST_BATCH);
+                runOnUiThread(() -> {
+                    if (request != generation || isFinishing() || isDestroyed()) return;
+                    rankLoading = false;
                     panelOptions = api.rankPanel(selectedCategory, selectedBoard);
                     updateFilterTab();
                     linkFocus();
-                    showRows(rows);
+                    source = opened;
+                    appendUnique(first);
+                    if (rows.isEmpty()) {
+                        rankLoading = false;
+                        showRetry(opened.done()
+                                ? "这个榜单暂时没有内容，可稍后刷新。"
+                                : "榜单暂时加载失败，请重试。");
+                        return;
+                    }
+                    renderRows();
+                    if (opened.done() || rows.size() >= RANK_LIMIT) rankDone();
+                    else loadMoreRanks(request, opened);
                 });
             } catch (Exception error) {
-                publish(request, () -> showRetry("榜单暂时加载失败，请重试。"));
+                runOnUiThread(() -> {
+                    if (request != generation || isFinishing() || isDestroyed()) return;
+                    rankLoading = false;
+                    showRetry("榜单暂时加载失败，请重试。");
+                });
             }
         });
     }
 
-    /** Debug fixtures replace transport while exercising the actual request-generation guard. */
-    protected List<Api.Series> requestRank(String category, String board) throws Exception {
-        return api.rank(category, board, RANK_LIMIT);
-    }
-
-    /** Production requests keep real panel/background selections across all ranking pages. */
-    protected List<Api.Series> requestRank(String category, String board, String panel, String background)
-            throws Exception {
-        if ((panel == null || panel.isEmpty()) && (background == null || background.isEmpty())) {
-            return requestRank(category, board);
+    /** Append one automatic continuation batch while the first screen is already visible. */
+    private void loadMoreRanks(final int request, final RankSource active) {
+        if (rows.size() >= RANK_LIMIT || active.done()) {
+            rankDone();
+            return;
         }
-        return api.rank(category, board, RANK_LIMIT, panel, background);
+        rankLoading = true;
+        moreFailed = false;
+        status.setText(label() + " · 官方排序 · " + rows.size() + " 部 · 正在补齐…");
+        rankTask = loader.submit(() -> {
+            try {
+                final List<Api.Series> batch = active.next(RANK_CONTINUE_BATCH);
+                final boolean complete = active.done();
+                runOnUiThread(() -> {
+                    if (request != generation || isFinishing() || isDestroyed()) return;
+                    rankLoading = false;
+                    int before = rows.size();
+                    appendUnique(batch);
+                    if (rows.size() > before) appendRowViews(before);
+                    if (complete || rows.size() >= RANK_LIMIT || batch.isEmpty()) {
+                        removeRetryMore();
+                        rankDone();
+                    } else {
+                        loadMoreRanks(request, active);
+                    }
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (request != generation || isFinishing() || isDestroyed()) return;
+                    rankLoading = false;
+                    moreFailed = true;
+                    status.setText(label() + " · 已加载 " + rows.size() + " 部 · 补批失败");
+                    appendRetryMore();
+                });
+            }
+        });
     }
 
-    private void publish(int request, Runnable action) {
-        runOnUiThread(() -> {
-            if (request != generation || isFinishing() || isDestroyed()) return;
-            action.run();
+    private void appendUnique(List<Api.Series> batch) {
+        if (batch == null) return;
+        for (Api.Series series : batch) {
+            if (series == null || series.seriesId == null || series.seriesId.isEmpty()) continue;
+            if (rows.size() >= RANK_LIMIT) break;
+            if (!rowIds.add(series.seriesId)) continue;
+            series.rank = rows.size() + 1;
+            rows.add(series);
+        }
+    }
+
+    private void renderRows() {
+        results.removeAllViews();
+        badges = library.store().watchBadges(library.owner(), rows);
+        for (Api.Series series : rows) results.addView(rankRow(series, badges.get(series.seriesId)));
+        layoutResults();
+        onRankRowsChanged(false);
+    }
+
+    private void appendRowViews(int from) {
+        if (from < 0 || from >= rows.size()) return;
+        badges = library.store().watchBadges(library.owner(), rows);
+        for (int i = from; i < rows.size(); i++) {
+            Api.Series series = rows.get(i);
+            results.addView(rankRow(series, badges.get(series.seriesId)));
+        }
+        layoutResults();
+        onRankRowsChanged(false);
+    }
+
+    private void removeRetryMore() {
+        View retry = results.findViewWithTag("rank-more-retry");
+        if (retry != null) results.removeView(retry);
+    }
+
+    private void appendRetryMore() {
+        removeRetryMore();
+        TextView retry = TvUi.button(this, "重试补齐榜单", true, () -> {
+            if (source == null || source.done() || rows.size() >= RANK_LIMIT) return;
+            removeRetryMore();
+            loadMoreRanks(generation, source);
         });
+        retry.setTag("rank-more-retry");
+        results.addView(retry);
+        layoutResults();
     }
 
     private String label() {
@@ -317,15 +459,10 @@ public class RankingsActivity extends TvActivity {
         return filtered.isEmpty() ? type : type + " · " + filtered;
     }
 
-    private void showRows(List<Api.Series> rows) {
-        results.removeAllViews();
-        if (rows.isEmpty()) {
-            showRetry("这个榜单暂时没有内容，可稍后刷新。");
-            return;
-        }
+    private void rankDone() {
         status.setText(label() + " · 官方排序 · " + rows.size() + " 部");
-        for (Api.Series series : rows) results.addView(rankRow(series));
-        layoutResults();
+        linkFocus();
+        onRankRowsChanged(true);
     }
 
     private void showRetry(String message) {
@@ -335,6 +472,7 @@ public class RankingsActivity extends TvActivity {
         retry.setTag("rank-retry");
         results.addView(retry);
         layoutResults();
+        onRankRowsChanged(true);
     }
 
     private void layoutResults() {
@@ -353,7 +491,7 @@ public class RankingsActivity extends TvActivity {
         int verticalPadding = cellHeight < dp(96) ? dp(4) : dp(8);
         for (int i = 0; i < results.getChildCount(); i++) {
             View item = results.getChildAt(i);
-            if (!(item instanceof LinearLayout) || "rank-retry".equals(item.getTag())) continue;
+            if (!(item instanceof LinearLayout)) continue;
             LinearLayout row = (LinearLayout) item;
             row.setPadding(dp(8), verticalPadding, dp(10), verticalPadding);
             View copy = row.getChildAt(1);
@@ -369,10 +507,10 @@ public class RankingsActivity extends TvActivity {
             GridLayout.LayoutParams params = new GridLayout.LayoutParams(
                     GridLayout.spec(i / columns), GridLayout.spec(i % columns));
             params.width = cellWidth;
-            params.height = "rank-retry".equals(item.getTag()) ? dp(44) : cellHeight;
+            params.height = item instanceof LinearLayout ? cellHeight : dp(44);
             params.setMargins(0, 0, i % columns + 1 < columns ? dp(8) : 0, dp(8));
             item.setLayoutParams(params);
-            if (item instanceof LinearLayout && !"rank-retry".equals(item.getTag())) {
+            if (item instanceof LinearLayout) {
                 View cover = ((LinearLayout) item).getChildAt(0);
                 LinearLayout.LayoutParams coverParams = (LinearLayout.LayoutParams) cover.getLayoutParams();
                 coverParams.height = Math.min(dp(68), cellHeight - verticalPadding * 2);
@@ -382,14 +520,16 @@ public class RankingsActivity extends TvActivity {
         linkFocus();
     }
 
-    private View rankRow(Api.Series series) {
+    private View rankRow(Api.Series series, WatchBadge badge) {
         LinearLayout row = TvUi.row(this);
         row.setId(View.generateViewId());
         row.setTag("rank-item:" + series.seriesId);
         String summary = series.metricLine();
+        String watchSummary = WatchBadges.summary(badge);
         row.setContentDescription("第 " + series.rank + " 名，" + series.title
                 + (series.category.isEmpty() ? "" : "，" + series.category)
-                + (summary.isEmpty() ? ("，" + series.hot) : "，" + summary));
+                + (summary.isEmpty() ? ("，" + series.hot) : "，" + summary)
+                + (watchSummary.isEmpty() ? "" : "，" + watchSummary));
         row.setPadding(dp(8), dp(8), dp(10), dp(8));
         TvFocus.applyCard(row, this, 10);
         FrameLayout cover = new FrameLayout(this);
@@ -399,6 +539,18 @@ public class RankingsActivity extends TvActivity {
         rank.setTextColor(series.rank <= 3 ? TvUi.BG : TvUi.TEXT);
         rank.setBackground(TvFocus.round(this, 5, series.rank <= 3 ? TvUi.ACCENT : 0xE6182438, 0, 0));
         cover.addView(rank, new FrameLayout.LayoutParams(dp(25), dp(23), Gravity.TOP | Gravity.START));
+        int percent = WatchBadges.percent(badge);
+        if (percent > 0) {
+            LinearLayout bar = new LinearLayout(this);
+            bar.setOrientation(LinearLayout.HORIZONTAL);
+            bar.setBackgroundColor(0x66000000);
+            View fill = new View(this);
+            fill.setBackgroundColor(TvUi.ACCENT);
+            bar.addView(fill, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, percent));
+            View rest = new View(this);
+            bar.addView(rest, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 100 - percent));
+            cover.addView(bar, new FrameLayout.LayoutParams(-1, dp(2), Gravity.BOTTOM));
+        }
         row.addView(cover, new LinearLayout.LayoutParams(dp(50), dp(68)));
         LinearLayout copy = TvUi.column(this);
         copy.setGravity(Gravity.CENTER_VERTICAL);
@@ -410,19 +562,20 @@ public class RankingsActivity extends TvActivity {
         title.setEllipsize(TextUtils.TruncateAt.END);
         titleRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         if (!primary.isEmpty()) {
-            TextView badge = TvUi.text(this, primary, 11, TvUi.ACCENT);
-            badge.setSingleLine(true);
-            badge.setEllipsize(TextUtils.TruncateAt.END);
-            badge.setMaxWidth(dp(86));
-            badge.setPadding(dp(6), 0, 0, 0);
-            badge.setTag("rank-primary:" + series.seriesId);
-            titleRow.addView(badge, new LinearLayout.LayoutParams(-2, -2));
+            TextView primaryBadge = TvUi.text(this, primary, 11, TvUi.ACCENT);
+            primaryBadge.setSingleLine(true);
+            primaryBadge.setEllipsize(TextUtils.TruncateAt.END);
+            primaryBadge.setMaxWidth(dp(86));
+            primaryBadge.setPadding(dp(6), 0, 0, 0);
+            primaryBadge.setTag("rank-primary:" + series.seriesId);
+            titleRow.addView(primaryBadge, new LinearLayout.LayoutParams(-2, -2));
         }
         copy.addView(titleRow);
         String detail;
         if (!series.actors.isEmpty()) detail = join(series.actors, 3);
         else if (!series.category.isEmpty()) detail = series.category;
         else detail = series.episodeCount > 0 ? series.episodeCount + " 集" : "选集与分季";
+        if (!watchSummary.isEmpty()) detail = detail.isEmpty() ? watchSummary : watchSummary + " · " + detail;
         TextView meta = TvUi.text(this, detail, 11, TvUi.DIM);
         meta.setSingleLine();
         meta.setEllipsize(TextUtils.TruncateAt.END);
@@ -499,8 +652,30 @@ public class RankingsActivity extends TvActivity {
         super.onSaveInstanceState(state);
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        if (rows.isEmpty() || results.getChildCount() == 0 || isFinishing() || isDestroyed()) return;
+        View focused = getCurrentFocus();
+        Object focusTag = focused == null ? null : focused.getTag();
+        int scrollY = resultsScroll.getScrollY();
+        renderRows();
+        if (!rankLoading && source != null) {
+            if (moreFailed) appendRetryMore();
+            else if (!source.done() && rows.size() < RANK_LIMIT) loadMoreRanks(generation, source);
+            else onRankRowsChanged(true);
+        }
+        if (focusTag != null) {
+            View restored = results.findViewWithTag(focusTag);
+            if (restored != null) restored.requestFocus();
+        }
+        resultsScroll.post(() -> {
+            if (!isDestroyed()) resultsScroll.scrollTo(0, scrollY);
+        });
+    }
+
     @Override protected void onDestroy() {
         generation++;
+        if (rankTask != null) rankTask.cancel(true);
         loader.shutdownNow();
         super.onDestroy();
     }

@@ -26,7 +26,10 @@ import cn.hongguo.tv.account.Account;
 import cn.hongguo.tv.api.Api;
 import cn.hongguo.tv.api.FeaturedCatalog;
 import cn.hongguo.tv.cache.CatalogRepository;
+import cn.hongguo.tv.cache.DetailCache;
 import cn.hongguo.tv.cache.LibraryRepository;
+import cn.hongguo.tv.cache.WatchBadge;
+import cn.hongguo.tv.cache.WatchBadges;
 import cn.hongguo.tv.cache.WatchRecord;
 
 /** Living-room discovery and a separate filtered library, with stable remote focus. */
@@ -35,7 +38,14 @@ public class MainActivity extends TvActivity {
     private static final String[] GENRES={"短剧","漫剧","AI 短剧"};
     private final ExecutorService loaders=Executors.newFixedThreadPool(3);
     private final ExecutorService resumeLoader = Executors.newSingleThreadExecutor();
+    private final ExecutorService prefetchLoader = Executors.newSingleThreadExecutor();
+    private final java.util.Set<String> prefetching = java.util.Collections.newSetFromMap(
+            new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    private final android.os.Handler focusHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private String prefetchSid = "";
+    private final Runnable prefetchRun = () -> { if (!prefetchSid.isEmpty()) prefetchDetail(prefetchSid); };
     private final Map<String,List<Api.Series>> sections=new LinkedHashMap<>();
+    private Map<String,WatchBadge> badges=new HashMap<>();
     private final List<List<View>> focusRows=new ArrayList<>();
     private final List<TextView> navigation=new ArrayList<>();
     private final Map<Integer,List<String[]>> themeCache=new HashMap<>();
@@ -58,7 +68,7 @@ public class MainActivity extends TvActivity {
     private boolean moreAvailable;
     private boolean resumed;
     private ResumeRequest resumeRequest;
-    private final Runnable libraryChanged=()->{if(!isFinishing()&&!isDestroyed()){updateAccount();if(page==0)render();}};
+    private final Runnable libraryChanged=()->{if(!isFinishing()&&!isDestroyed()){updateAccount();render();}};
     private boolean updateUiBusy;
     private final cn.hongguo.tv.update.ApkInstaller.Handoff updateHandoff = new cn.hongguo.tv.update.ApkInstaller.Handoff();
 
@@ -80,6 +90,7 @@ public class MainActivity extends TvActivity {
         scroll=new ScrollView(this);scroll.setFocusable(false);scroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);scroll.setClipToPadding(false);scroll.setVerticalScrollBarEnabled(false);
         content=TvUi.column(this);content.setPadding(0,dp(2),0,dp(8));content.setClipChildren(false);content.setClipToPadding(false);
         content.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->onContentWidthChanged(r-l));
+        content.getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus,newFocus)->schedulePrefetch(newFocus));
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);navigation.get(0).requestFocus();
     }
@@ -188,6 +199,9 @@ public class MainActivity extends TvActivity {
 
     private void render(){
         View previous=getCurrentFocus();Object focusTag=previous==null?null:previous.getTag();boolean contentFocus=isWithin(previous,content);int scrollY=scroll.getScrollY();
+        List<Api.Series> visible=new ArrayList<>();
+        for(List<Api.Series> items:sections.values())visible.addAll(items);
+        badges=library.store().watchBadges(library.owner(),visible);
         content.removeAllViews();focusRows.clear();firstAction=null;
         if(page==1){filters();for(List<Api.Series> items:sections.values())grid(items);}
         else{
@@ -210,7 +224,10 @@ public class MainActivity extends TvActivity {
         LinearLayout hero=TvUi.row(this);GradientDrawable bg=TvUi.backdrop();bg.setCornerRadius(dp(16));bg.setStroke(dp(1),0xFF34465D);hero.setBackground(bg);hero.setPadding(dp(16),dp(4),dp(16),dp(4));
         hero.addView(TvUi.poster(this,s.cover,60,80));LinearLayout copy=TvUi.column(this);copy.setPadding(dp(16),0,dp(12),0);copy.addView(TvUi.text(this,"今夜，遇见一个好故事",10,TvUi.ACCENT));
         TextView title=TvUi.heading(this,s.title,20);title.setMaxLines(1);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(0,dp(2),0,dp(1));copy.addView(title);
-        copy.addView(TvUi.text(this,(s.episodeCount>0?s.episodeCount+" 集  ·  ":"")+(!s.category.isEmpty()?s.category:GENRES[genre]),12,TvUi.DIM));
+        String heroMeta=(s.episodeCount>0?s.episodeCount+" 集  ·  ":"")+(!s.category.isEmpty()?s.category:GENRES[genre]);
+        String watchSummary=WatchBadges.summary(badges.get(s.seriesId));
+        if(!watchSummary.isEmpty())heroMeta+="  ·  "+watchSummary;
+        copy.addView(TvUi.text(this,heroMeta,12,TvUi.DIM));
         TextView play=TvUi.button(this,"选集播放  ›",true,()->SeriesDialog.show(this,s,library));play.setTag("hero:"+s.seriesId);play.setTextSize(14);firstAction=play;focusRows.add(java.util.Collections.singletonList(play));hero.addView(copy,new LinearLayout.LayoutParams(0,-2,1));hero.addView(play,new LinearLayout.LayoutParams(dp(132),dp(44)));content.addView(hero,new LinearLayout.LayoutParams(-1,-2));
     }
     private void recent(List<WatchRecord> rows, String owner){
@@ -331,10 +348,13 @@ public class MainActivity extends TvActivity {
         sv.addView(row);content.addView(sv,new LinearLayout.LayoutParams(-1,-2));focusRows.add(focus);
     }
     private View card(Api.Series s,int posterWidth,int posterHeight,int titleSize,int titleLines,int metaSize,String section){
-        LinearLayout card=TvUi.column(this);boolean rail="hot_score".equals(section)||"online_time".equals(section);card.setId(View.generateViewId());card.setTag("series:"+s.seriesId+":"+section);card.setGravity(rail?Gravity.START:Gravity.CENTER_HORIZONTAL);card.setPadding(dp(4),dp(3),dp(4),dp(4));TvFocus.applyCard(card,this,10);card.setContentDescription(s.title+(s.episodeCount>0?"，"+s.episodeCount+" 集":""));
-        card.addView(TvUi.poster(this,s.cover,posterWidth,posterHeight));TextView title=TvUi.heading(this,s.title,titleSize);title.setMaxLines(titleLines);title.setMinLines(titleLines);title.setGravity(rail?Gravity.START:Gravity.CENTER_HORIZONTAL);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(2),dp(3),dp(2),0);card.addView(title);
-        WatchRecord watched=library.store().find(library.owner(),s.seriesId);String subtitle=watched!=null?"看到第 "+watched.episode+" 集":s.episodeCount>0?s.episodeCount+" 集" :s.category;
-        TextView meta=TvUi.text(this,subtitle,metaSize,watched!=null?TvUi.ACCENT:TvUi.DIM);meta.setGravity(rail?Gravity.START:Gravity.CENTER_HORIZONTAL);meta.setPadding(dp(2),dp(1),dp(2),0);meta.setSingleLine();meta.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(meta);card.setOnClickListener(v->SeriesDialog.show(this,s,library));return card;
+        LinearLayout card=TvUi.column(this);boolean rail="hot_score".equals(section)||"online_time".equals(section);card.setId(View.generateViewId());card.setTag("series:"+s.seriesId+":"+section);card.setGravity(rail?Gravity.START:Gravity.CENTER_HORIZONTAL);card.setPadding(dp(4),dp(3),dp(4),dp(4));TvFocus.applyCard(card,this,10);
+        WatchBadge badge=badges.get(s.seriesId);String summary=WatchBadges.summary(badge);
+        card.setContentDescription(s.title+(s.episodeCount>0?"，"+s.episodeCount+" 集":"")+(summary.isEmpty()?"":"，"+summary));
+        card.addView(WatchBadgeView.poster(this,s,posterWidth,posterHeight,badge));TextView title=TvUi.heading(this,s.title,titleSize);title.setMaxLines(titleLines);title.setMinLines(titleLines);title.setGravity(rail?Gravity.START:Gravity.CENTER_HORIZONTAL);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(2),dp(3),dp(2),0);card.addView(title);
+        boolean watched=badge!=null&&badge.watched;String progress=WatchBadges.progressText(badge);
+        String subtitle=watched?(progress.isEmpty()?summary:progress):s.episodeCount>0?s.episodeCount+" 集" :s.category;if(subtitle.isEmpty())subtitle=s.category;
+        TextView meta=TvUi.text(this,subtitle,metaSize,watched?TvUi.ACCENT:TvUi.DIM);meta.setGravity(rail?Gravity.START:Gravity.CENTER_HORIZONTAL);meta.setPadding(dp(2),dp(1),dp(2),0);meta.setSingleLine();meta.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(meta);card.setOnClickListener(v->SeriesDialog.show(this,s,library));return card;
     }
 
     private void filters(){
@@ -401,13 +421,28 @@ public class MainActivity extends TvActivity {
     }
 
     private void autoCheckUpdate(){long previous=getPreferences(0).getLong("update_checked",0);if(System.currentTimeMillis()-previous<86400000)return;new Thread(()->{cn.hongguo.tv.update.Updater.Result result=cn.hongguo.tv.update.Updater.check(this);runOnUiThread(()->{if(isDestroyed())return;if(result.ok)getPreferences(0).edit().putLong("update_checked",System.currentTimeMillis()).apply();if(result.updateAvailable){updateBtn.setText("更新 •");updateBtn.setTextColor(TvUi.ACCENT);}});},"tv-update-check").start();}
-    @Override protected void onResume(){super.onResume();resumed=true;if(library!=null){library.observe(libraryChanged);updateAccount();library.sync(false);library.uploadPending();resumePendingInstall();}}
+    @Override protected void onResume(){super.onResume();resumed=true;if(library!=null){library.observe(libraryChanged);updateAccount();library.sync(false);library.uploadPending();resumePendingInstall();if(!sections.isEmpty())render();}}
     @Override protected void onPause(){resumed=false;clearResume(resumeRequest);if(library!=null)library.unobserve(libraryChanged);super.onPause();}
-    @Override protected void onDestroy(){generation++;loaders.shutdownNow();resumeLoader.shutdownNow();if(library!=null)library.unobserve(libraryChanged);super.onDestroy();}
+    @Override protected void onDestroy(){generation++;focusHandler.removeCallbacks(prefetchRun);loaders.shutdownNow();resumeLoader.shutdownNow();prefetchLoader.shutdownNow();if(library!=null)library.unobserve(libraryChanged);super.onDestroy();}
     @Override protected void onSaveInstanceState(Bundle state){state.putInt("page",page);state.putInt("genre",genre);state.putString("theme",theme);state.putString("themeName",themeName);state.putString("sort",sort);super.onSaveInstanceState(state);}
     @Override public boolean dispatchKeyEvent(KeyEvent event){if(event.getAction()==KeyEvent.ACTION_DOWN)userNavigated=true;return super.dispatchKeyEvent(event);}
     @Override public void onBackPressed(){if(scroll.getScrollY()>0){scroll.smoothScrollTo(0,0);navigation.get(page).requestFocus();return;}if(page==1){switchPage(0);return;}super.onBackPressed();}
     private void setStatus(String text){runOnUiThread(()->{if(!isDestroyed()&&status!=null)status.setText(text);});}
+    private void schedulePrefetch(View view){
+        String sid="";Object tag=view==null?null:view.getTag();
+        if(tag instanceof String){String value=(String)tag;if(value.startsWith("series:")){int start="series:".length(),end=value.indexOf(':',start);if(end>start)sid=value.substring(start,end);}}
+        if(!sid.matches("[0-9]{8,24}"))sid="";
+        focusHandler.removeCallbacks(prefetchRun);prefetchSid=sid;
+        if(!sid.isEmpty())focusHandler.postDelayed(prefetchRun,250);
+    }
+    private void prefetchDetail(String sid){
+        if(!resumed||isFinishing()||isDestroyed()||sid.isEmpty()||prefetching.contains(sid))return;
+        DetailCache cache=new DetailCache(this);
+        DetailCache.Entry entry=cache.get(sid);
+        if(entry!=null&&entry.fresh)return;
+        if(!prefetching.add(sid))return;
+        prefetchLoader.execute(()->{try{org.json.JSONObject response=api.episodes(sid);if(DetailCache.usable(sid,response))cache.put(sid,response);}catch(Exception ignored){ }finally{prefetching.remove(sid);}});
+    }
     private int dp(int value){return TvUi.dp(this,value);}
     // Existing update download, checksum and unknown-source handoff are appended below.
 

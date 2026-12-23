@@ -25,7 +25,9 @@ import java.util.List;
 import cn.hongguo.tv.account.DeviceIdentity;
 import cn.hongguo.tv.api.Api;
 import cn.hongguo.tv.api.SearchProtocol;
-import cn.hongguo.tv.cache.PlayProgress;
+import cn.hongguo.tv.cache.LibraryRepository;
+import cn.hongguo.tv.cache.WatchBadge;
+import cn.hongguo.tv.cache.WatchBadges;
 
 /**
  * 搜索页。从首页顶栏进入。
@@ -51,7 +53,10 @@ public class SearchActivity extends TvActivity {
     private int layoutCount = -1;
 
     private Api api;
-    private PlayProgress progress;
+    private LibraryRepository library;
+    private java.util.Map<String,WatchBadge> badges=new java.util.HashMap<>();
+    private List<Api.Series> shownMatches;
+    private String shownQuery="",shownSource="";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,7 +64,7 @@ public class SearchActivity extends TvActivity {
         getWindow().setSoftInputMode(
                 android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         api = new Api(this);
-        progress = new PlayProgress(this);
+        library = LibraryRepository.get(this);
         buildUi();
     }
 
@@ -164,6 +169,8 @@ public class SearchActivity extends TvActivity {
         go.requestFocus();
         hideKeyboard();
         results.removeAllViews();
+        shownMatches = null;
+        badges = new java.util.HashMap<>();
         layoutCount = -1;
         resultsScroll.scrollTo(0, 0);
         go.setNextFocusDownId(View.NO_ID);
@@ -218,6 +225,10 @@ public class SearchActivity extends TvActivity {
                     ? " · 官网建议，最多展示 8 部，可细化关键词"
                     : "official-web".equals(source) ? " · 官网结果，最多展示 10 部，可重新搜索" : "";
             setStatus("找到 " + matches.size() + " 部" + origin);
+            shownMatches = matches;
+            shownQuery = query;
+            shownSource = source;
+            badges = library.store().watchBadges(library.owner(), matches);
             for (Api.Series series : matches) results.addView(card(series));
         }
         layoutResults();
@@ -266,13 +277,9 @@ public class SearchActivity extends TvActivity {
         row.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         TvFocus.applyCard(row, this, 10);
 
-        ImageView img = new ImageView(this);
-        img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        img.setBackground(TvFocus.round(this, 8, 0xFF27354A, 0, 0));
-        img.setClipToOutline(true);
-        img.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        ImageLoader.load(img, s.cover);
-        row.addView(img, new LinearLayout.LayoutParams(dp(50), dp(68)));
+        WatchBadge badge = badges.get(s.seriesId);
+        row.addView(WatchBadgeView.poster(this, s, 50, 68, badge),
+                new LinearLayout.LayoutParams(dp(50), dp(68)));
 
         LinearLayout text = new LinearLayout(this);
         text.setOrientation(LinearLayout.VERTICAL);
@@ -290,15 +297,15 @@ public class SearchActivity extends TvActivity {
         total.setPadding(0, dp(3), 0, 0);
         text.addView(total);
 
-        int ep = progress.episode(s.seriesId);
-        if (ep > 1) {
-            TextView p = TvUi.text(this, "看到第 " + ep + " 集", 11, TvUi.ACCENT);
+        String summary = WatchBadges.summary(badge);
+        if (!summary.isEmpty()) {
+            TextView p = TvUi.text(this, summary, 11, TvUi.ACCENT);
             p.setSingleLine();
             p.setEllipsize(android.text.TextUtils.TruncateAt.END);
             p.setPadding(0, dp(3), 0, 0);
+            p.setTag("search-watch:" + s.seriesId);
             text.addView(p);
         }
-
         row.addView(text, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.setOnClickListener(v -> SeriesDialog.show(this,s,cn.hongguo.tv.cache.LibraryRepository.get(this)));
@@ -385,6 +392,26 @@ public class SearchActivity extends TvActivity {
     }
 
     @Override protected void onDestroy(){generation++;super.onDestroy();}
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (shownMatches == null || shownMatches.isEmpty() || isFinishing() || isDestroyed()) return;
+        View focused = getCurrentFocus();
+        String focusSid = focused != null && focused.getTag() instanceof Api.Series
+                ? ((Api.Series) focused.getTag()).seriesId : "";
+        layoutCount = -1;
+        renderResults(shownQuery, shownMatches, focusRevision, null, shownSource);
+        if (!focusSid.isEmpty()) {
+            for (int i = 0; i < results.getChildCount(); i++) {
+                View child = results.getChildAt(i);
+                if (child.getTag() instanceof Api.Series
+                        && focusSid.equals(((Api.Series) child.getTag()).seriesId)) {
+                    child.requestFocus();
+                    break;
+                }
+            }
+        }
+    }
 
     private int dp(int v) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,

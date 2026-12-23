@@ -81,7 +81,7 @@ public class RankingsLiveDeviceTest extends InstrumentationTestCase {
             resultField.setAccessible(true);
             Field statusField = RankingsActivity.class.getDeclaredField("status");
             statusField.setAccessible(true);
-            waitFor("系列榜未加载", () -> activity.returned != null
+            waitFor("系列榜未加载", () -> activity.returned != null && activity.finished
                     && main(() -> ((ViewGroup) get(resultField, activity)).getChildCount() > 0));
             click(activity, "rank-category:comic");
             waitFor("漫剧分类未显示热播榜", () -> main(() -> activity.getWindow().getDecorView()
@@ -115,7 +115,8 @@ public class RankingsLiveDeviceTest extends InstrumentationTestCase {
             Field property = RankingsActivity.class.getDeclaredField("results");
             property.setAccessible(true);
             ViewGroup results = (ViewGroup) property.get(activity);
-            waitFor("真实排行榜请求未结束", () -> activity.returned != null && main(() -> results.getChildCount() > 0));
+            waitFor("真实排行榜请求未结束", () -> activity.returned != null && activity.finished
+                    && main(() -> results.getChildCount() == activity.returned.size()));
             List<Api.Series> expected = activity.returned;
             assertTrue("真实榜单没有可用条目或超过 99", expected.size() > 0 && expected.size() <= 99);
             Field statusProperty = RankingsActivity.class.getDeclaredField("status");

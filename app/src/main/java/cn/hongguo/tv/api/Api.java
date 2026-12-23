@@ -518,50 +518,93 @@ public final class Api {
     /** One official ranking cell, with optional real panel/background filter IDs. */
     public List<Series> rank(String category, String board, int limit, String panel, String background)
             throws IOException {
-        String selected = rankSelectedItems(category);
-        String sub = rankSubSelectedItems(category, board);
-        if (selected.isEmpty() || sub.isEmpty())
-            throw new IllegalArgumentException("该分类不支持此榜单");
         int want = Math.max(1, Math.min(200, limit));
-        panel = validFilterValue(panel);
-        background = validFilterValue(background);
         List<Series> out = new ArrayList<>();
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        int offset = 0;
-        String session = UUID.randomUUID().toString();
-        String sessionId = "", rankVersion = "";
-        String panelKey = category + "/" + board;
-        boolean panelCaptured = false;
-        int stalled = 0;
-        // A 99-row board can span ten or more small upstream pages. Some pages
-        // briefly repeat rows before the server advances, so only stop after a
-        // sustained run of no new items; the page budget still prevents hangs.
-        int maxPages = 40;
-        for (int page = 0; page < maxPages && out.size() < want; page++) {
-            if (Thread.currentThread().isInterrupted()) throw new IOException("榜单请求已取消");
-            Map<String, String> query = rankQuery(category, board, offset, session, panel, background);
-            if (!sessionId.isEmpty()) query.put("session_id", sessionId);
-            if (!rankVersion.isEmpty()) query.put("rank_version", rankVersion);
-            JSONObject reply = get("/reading/bookapi/bookmall/cell/change/v", query);
-            if (!panelCaptured) {
-                rankPanels.put(panelKey, rankPanel(reply, category, board));
-                panelCaptured = true;
-            }
-            RankPage batch = rankPage(reply, category, offset);
-            int before = out.size();
-            for (Series series : batch.items) if (seen.add(series.seriesId)) {
-                series.rank = out.size() + 1;
-                out.add(series);
-            }
-            stalled = out.size() == before ? stalled + 1 : 0;
-            if (!batch.hasMore || stalled >= 8) break;
-            offset = batch.nextOffset;
-            JSONObject nextSession = rankContinuation(reply);
-            sessionId = nextSession.optString("session_id", sessionId);
-            rankVersion = nextSession.optString("rank_version", rankVersion);
-            if (sessionId.length() > 1024 || rankVersion.length() > 1024) break;
+        RankCursor cursor = openRank(category, board, panel, background);
+        while (out.size() < want && !cursor.done()) {
+            List<Series> batch = cursor.next(want - out.size());
+            if (batch.isEmpty()) break;
+            out.addAll(batch);
         }
         return out.size() > want ? new ArrayList<>(out.subList(0, want)) : out;
+    }
+
+    /**
+     * Incremental official ranking reader: each next(limit) fetches only the
+     * upstream pages needed for that batch, preserving the continuation cursor,
+     * cross-page de-duplication, continuous rank numbers and the panel selector.
+     */
+    public RankCursor openRank(String category, String board, String panel, String background)
+            throws IOException {
+        return new RankCursor(category, board, panel, background);
+    }
+
+    public final class RankCursor {
+        private final String category, board, panel, background, session;
+        private final java.util.Set<String> seen = new java.util.HashSet<>();
+        private int offset, outCount, stalled, pages;
+        private String sessionId = "", rankVersion = "";
+        private boolean panelCaptured, done;
+
+        private RankCursor(String category, String board, String panel, String background)
+                throws IOException {
+            String selected = rankSelectedItems(category);
+            String sub = rankSubSelectedItems(category, board);
+            if (selected.isEmpty() || sub.isEmpty())
+                throw new IllegalArgumentException("该分类不支持此榜单");
+            this.category = category;
+            this.board = board;
+            this.panel = validFilterValue(panel);
+            this.background = validFilterValue(background);
+            this.session = UUID.randomUUID().toString();
+        }
+
+        public boolean done() { return done; }
+
+        public int count() { return outCount; }
+
+        public List<Series> next(int limit) throws IOException {
+            int want = Math.max(1, Math.min(200, limit));
+            List<Series> out = new ArrayList<>();
+            // A 99-row board can span ten or more small upstream pages. Some pages
+            // briefly repeat rows before the server advances, so only stop after a
+            // sustained run of no new items; the page budget still prevents hangs.
+            int maxPages = 40;
+            while (!done && out.size() < want && pages < maxPages) {
+                if (Thread.currentThread().isInterrupted()) throw new IOException("榜单请求已取消");
+                Map<String, String> query = rankQuery(category, board, offset, session, panel, background);
+                if (!sessionId.isEmpty()) query.put("session_id", sessionId);
+                if (!rankVersion.isEmpty()) query.put("rank_version", rankVersion);
+                JSONObject reply = get("/reading/bookapi/bookmall/cell/change/v", query);
+                pages++;
+                if (!panelCaptured) {
+                    rankPanels.put(category + "/" + board, rankPanel(reply, category, board));
+                    panelCaptured = true;
+                }
+                RankPage batch = rankPage(reply, category, offset);
+                int before = outCount;
+                for (Series series : batch.items) if (seen.add(series.seriesId)) {
+                    series.rank = ++outCount;
+                    out.add(series);
+                }
+                stalled = outCount == before ? stalled + 1 : 0;
+                if (!batch.hasMore || stalled >= 8 || pages >= maxPages) {
+                    done = true;
+                    break;
+                }
+                // Always advance the upstream cursor before returning a partial
+                // batch, otherwise the next call would replay this same page.
+                offset = batch.nextOffset;
+                JSONObject nextSession = rankContinuation(reply);
+                sessionId = nextSession.optString("session_id", sessionId);
+                rankVersion = nextSession.optString("rank_version", rankVersion);
+                if (sessionId.length() > 1024 || rankVersion.length() > 1024) {
+                    done = true;
+                    break;
+                }
+            }
+            return out;
+        }
     }
 
     private final Map<String, RankPanel> rankPanels =
@@ -833,8 +876,12 @@ public final class Api {
                 StringBuilder joined = new StringBuilder();
                 for (int label = 0; label < subtitles.length(); label++) {
                     JSONObject item = subtitles.optJSONObject(label);
+                    if (item == null) continue;
+                    int dataType = item.optInt("data_type", -1);
+                    // 0 = season label, 23 = cast, 27 = hot value shown in its own metric.
+                    if (dataType == 0 || dataType == 23 || dataType == 27) continue;
                     String text = item == null ? "" : item.optString("content", "").trim();
-                    if (!text.isEmpty()) {
+                    if (!text.isEmpty() && !text.contains("红果热度值")) {
                         if (joined.length() > 0) joined.append(" · ");
                         joined.append(text);
                     }
@@ -1112,6 +1159,8 @@ public final class Api {
         public String heatText = "";
         public String likeText = "";
         public String favoriteText = "";
+        public String expectText = "";
+        public String reserveText = "";
         public String copyright = "";
         /** 出品方；只有上游明确返回 producer_name 时才填充。 */
         public String producer = "";
@@ -1133,7 +1182,9 @@ public final class Api {
             if (!heatText.isEmpty()) return heatText;
             if (!hot.isEmpty()) return hot;
             if (!likeText.isEmpty()) return likeText;
-            return favoriteText;
+            if (!favoriteText.isEmpty()) return favoriteText;
+            if (!expectText.isEmpty()) return expectText;
+            return reserveText;
         }
 
         /** All real card metrics without inventing a missing value. */
@@ -1144,6 +1195,8 @@ public final class Api {
             addMetric(values, recommendText);
             addMetric(values, likeText);
             addMetric(values, favoriteText);
+            addMetric(values, expectText);
+            addMetric(values, reserveText);
             addMetric(values, score.isEmpty() ? "" : scoreDisplay());
             return TextUtilsJoin(values);
         }
@@ -1156,6 +1209,8 @@ public final class Api {
             if (!recommendText.equals(primary)) addMetric(values, recommendText);
             addMetric(values, likeText);
             addMetric(values, favoriteText);
+            addMetric(values, expectText);
+            addMetric(values, reserveText);
             addMetric(values, score.isEmpty() ? "" : scoreDisplay());
             return TextUtilsJoin(values);
         }
@@ -1253,28 +1308,88 @@ public final class Api {
             if (recommendation.isEmpty()) recommendation = o.optString("rec_text", "").trim();
             if (!recommendation.isEmpty()) {
                 hot = recommendation;
-                if (recommendation.contains("热度")) heatText = recommendation;
-                else if (recommendation.contains("推荐")) recommendText = recommendation;
-                else if (recommendText.isEmpty()) recommendText = recommendation;
+                takeMetric(recommendation, "");
             }
             JSONArray secondary = o.optJSONArray("secondary_info_list");
-            if (secondary == null) return;
-            for (int i = 0; i < secondary.length(); i++) {
-                JSONObject item = secondary.optJSONObject(i);
-                String text = item == null ? "" : item.optString("content", "").trim();
-                if (text.isEmpty()) continue;
-                int type = item == null ? -1 : item.optInt("rec_type", -1);
-                if (type == 0 || text.contains("点赞")) { if (likeText.isEmpty()) likeText = text; }
-                else if (type == 5 || text.contains("收藏")) { if (favoriteText.isEmpty()) favoriteText = text; }
-                else if (type == 50 || text.contains("热度")) { if (heatText.isEmpty()) heatText = text; }
-                else if (type == 21 || text.contains("评分")) {
-                    if (text.contains("人评分") || text.contains("人点评")) {
-                        if (scoreCountText.isEmpty()) scoreCountText = text;
-                    } else if (score.isEmpty()) {
-                        String candidate = validScore(text);
-                        if (!candidate.isEmpty()) score = candidate;
+            if (secondary != null) {
+                for (int i = 0; i < secondary.length(); i++) {
+                    JSONObject item = secondary.optJSONObject(i);
+                    if (item == null) continue;
+                    String text = item.optString("content", "").trim();
+                    if (text.isEmpty()) continue;
+                    int type = item.optInt("rec_type", -1);
+                    String forced = type == 21 ? "score" : type == 50 ? "heat"
+                            : type == 0 ? "like" : type == 5 ? "favorite" : "";
+                    if (!forced.isEmpty() && !metricMatches(forced, text)) forced = "";
+                    takeMetric(text, forced);
+                }
+            }
+            if (heatText.isEmpty()) {
+                String fallback = "";
+                for (String field : new String[]{"sub_title_list", "series_sub_title_list", "secondary_infos"}) {
+                    JSONArray values = o.optJSONArray(field);
+                    if (values == null) continue;
+                    for (int i = 0; i < values.length() && i < 40; i++) {
+                        JSONObject item = values.optJSONObject(i);
+                        String text = item == null ? "" : item.optString("content", "").trim();
+                        if (text.isEmpty()) continue;
+                        if (text.contains("红果热度值")) { heatText = text; break; }
+                        // Browse cells expose the hot value as a bare number beside a flame icon.
+                        if (fallback.isEmpty() && item.optInt("data_type", -1) == 27) {
+                            if (text.contains("热度")) fallback = text;
+                            else if (text.matches("\\d+(?:\\.\\d+)?\\s*(?:万|亿)?")) fallback = text + "热度";
+                        }
                     }
-                } else if (text.contains("推荐") && recommendText.isEmpty()) recommendText = text;
+                    if (!heatText.isEmpty()) break;
+                }
+                if (heatText.isEmpty() && !fallback.isEmpty()) heatText = fallback;
+            }
+        }
+
+        private static boolean metricMatches(String kind, String text) {
+            if ("score".equals(kind)) return text.contains("评分");
+            if ("heat".equals(kind)) return text.contains("热度");
+            if ("like".equals(kind)) return text.contains("点赞");
+            if ("favorite".equals(kind)) return text.contains("收藏");
+            return false;
+        }
+
+        /** Map a real metric caption without relabelling shares or other non-matching text. */
+        private void takeMetric(String raw, String forced) {
+            String text = raw == null ? "" : raw.trim();
+            if (text.isEmpty() || text.length() > 80) return;
+            String kind = forced == null ? "" : forced;
+            if (kind.isEmpty()) {
+                if (text.startsWith("评分")) kind = "score";
+                else if (text.contains("人评分") || text.contains("人点评")) kind = "score";
+                else if (text.contains("推荐") || text.contains("热搜")) kind = "recommend";
+                else if (text.contains("热度")) kind = "heat";
+                else if (text.contains("点赞")) kind = "like";
+                else if (text.contains("收藏")) kind = "favorite";
+                else if (text.contains("期待")) kind = "expect";
+                else if (text.contains("预约")) kind = "reserve";
+            }
+            if ("recommend".equals(kind) && recommendText.isEmpty()) recommendText = text;
+            else if ("heat".equals(kind) && heatText.isEmpty()) heatText = text;
+            else if ("like".equals(kind) && likeText.isEmpty()) likeText = text;
+            else if ("favorite".equals(kind) && favoriteText.isEmpty()) favoriteText = text;
+            else if ("expect".equals(kind) && expectText.isEmpty()) expectText = text;
+            else if ("reserve".equals(kind) && reserveText.isEmpty()) reserveText = text;
+            else if ("score".equals(kind)) {
+                if (text.contains("人评分") || text.contains("人点评")) {
+                    if (scoreCountText.isEmpty()) scoreCountText = text;
+                } else if (score.isEmpty()) {
+                    String candidate = validScore(text.replaceFirst("^评分\\s*", ""));
+                    if (!candidate.isEmpty()) score = candidate;
+                    else {
+                        java.util.regex.Matcher number = java.util.regex.Pattern
+                                .compile("\\d+(?:\\.\\d+)?").matcher(text);
+                        if (number.find()) {
+                            candidate = validScore(number.group());
+                            if (!candidate.isEmpty()) score = candidate;
+                        }
+                    }
+                }
             }
         }
 
@@ -1397,19 +1512,21 @@ public final class Api {
             JSONArray subs = o.optJSONArray("sub_title_list");
             if (subs == null) subs = o.optJSONArray("series_sub_title_list");
             if (subs == null) return out;
-            for (int i = 0; i < subs.length() && out.size() < 8; i++) {
-                JSONObject item = subs.optJSONObject(i);
-                if (item == null || !item.has("data_type") || item.optInt("data_type", -1) != 3) continue;
-                addTag(out, seen, item.optString("content", "").trim());
-            }
-            if (!out.isEmpty()) return out;
             java.util.Set<String> actors = new java.util.HashSet<>(actorsOf(o));
-            for (int i = 0; i < subs.length() && out.size() < 8; i++) {
-                JSONObject item = subs.optJSONObject(i);
-                if (item == null) continue;
-                if (item.has("data_type") && item.optInt("data_type", -1) != 3) continue;
-                String name = item.optString("content", "").trim();
-                if (isThemeTag(name, actors)) addTag(out, seen, name);
+            // Typed theme tags first, then untyped captions filtered as theme text.
+            for (int pass = 0; pass < 2 && out.isEmpty(); pass++) {
+                for (int i = 0; i < subs.length() && out.size() < 8; i++) {
+                    JSONObject item = subs.optJSONObject(i);
+                    if (item == null) continue;
+                    int dataType = item.optInt("data_type", -1);
+                    if (dataType == 0 || dataType == 23 || dataType == 27) continue;
+                    boolean typedTheme = dataType == 3;
+                    if (pass == 0 && !typedTheme) continue;
+                    if (pass == 1 && typedTheme) continue;
+                    String name = item.optString("content", "").trim();
+                    if (name.contains("红果热度值")) continue;
+                    if (typedTheme || isThemeTag(name, actors)) addTag(out, seen, name);
+                }
             }
             return out;
         }

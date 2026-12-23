@@ -261,7 +261,7 @@ public final class SearchGridDeviceTest extends InstrumentationTestCase {
         wroteProgress = true;
         submit(SearchFixtureActivity.GRID_QUERY);
         waitFor("Grid with saved progress did not render", () -> main(() -> results().getChildCount() == SearchFixtureActivity.GRID_COUNT
-                && findTextContaining(results().getChildAt(0), "看到第 7 集") != null));
+                && findTextContaining(results().getChildAt(0), "第7集/共30集") != null));
         assertTrue("Saved progress or long title was clipped", main(() -> textFits(results().getChildAt(0))));
         assertEquals(1, search.totalRequests.get());
     }

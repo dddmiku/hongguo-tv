@@ -1,3 +1,21 @@
+# TV 1.3.24 观看徽标、榜单快速首屏与磁盘缓存验收
+
+2026-12-23（Asia/Shanghai），版本 `1.3.24` / `versionCode 40`。正式包名仍为 `cn.hongguo.tv`，沿用原发布签名，同时包含 ARM64 与 ARM32 依赖。
+
+## 已执行验证
+
+- JVM：`:app:testDebugUnitTest` 为 **49 个 suite / 409 项，0 failure / 0 error / 0 skipped**；新增观看徽标规则、封面缓存键、片单与详情磁盘缓存、榜单游标与指标/标签回归。
+- Python 工具测试：`python -m unittest discover -s tools -p 'test_*.py'` 为 **59/59** 通过。
+- Debug 构建：`:app:assembleDebug :app:assembleDebugAndroidTest` 成功；已同步更新排行榜夹具/实时夹具、搜索进度文案与历史徽标设备测试的编译。
+- Release 构建：`:app:assembleRelease :app:lintRelease` 成功；lint **0 error / 22 warning**，不声称 warning-free。
+- Release APK `app/build/outputs/apk/release/hongguo-tv-1.3.24.apk` 为 **3,322,510 字节**，SHA-256 **`56d5383d51e3d8b42220a906482c2decb8d37a0c579f489adf8706ca75fd0c5a`**。
+
+## 覆盖与边界
+
+- JVM 回归覆盖：观看徽标完成态、进度与同系列多季识别（只保留「看到第 N 季」）；`rec_type=0` 分享数不误当点赞、期待/预约/热搜识别、热度值回退与标签去噪；榜单游标首批与连续补批、续页会话、跨页去重；片单快照完整字段回读、空回包覆盖、损坏/过期忽略与容量裁剪；详情缓存 fresh/stale/过期/非法不落盘；封面缓存键跨 CDN 子域与格式归一。
+- 本轮无 MuMu 模拟器或实体电视在线，**未安装 QA 包、未执行 androidTest 设备回归**；不把设备测试编译通过与 JVM 测试写成实机已验证。设备测试与夹具已按新行为调整，待设备可用时复跑 `ui.RankingsDeviceTest`、`ui.SearchGridDeviceTest`、`ui.CatalogRefreshDeviceTest`、`ui.FeaturedFallbackDeviceTest`、`ui.ImageLoaderDeviceTest`、`cache.HistoryStoreDeviceTest` 与 `api.RankingsLiveDeviceTest`。
+- Android TV 播放链路为本地 `MediaPlayer`，桌面 MSE/HLS 播放修复不适用；TV 无「为你推荐/换一批」入口，桌面 Electron 小体积热更新不适用 Android APK，本次均未移植。
+
 # TV 1.3.23 完整官方榜单、详情资料与预约剧修复验收
 
 2026-12-17（Asia/Shanghai），版本 `1.3.23` / `versionCode 39`。正式包名仍为 `cn.hongguo.tv`，沿用原发布签名，同时包含 ARM64 与 ARM32 依赖。

@@ -19,6 +19,9 @@ import cn.hongguo.tv.account.AccountApi;
 import cn.hongguo.tv.api.Api;
 import cn.hongguo.tv.cache.LibraryRepository;
 import cn.hongguo.tv.cache.SeasonRepository;
+import cn.hongguo.tv.cache.DetailCache;
+import cn.hongguo.tv.cache.WatchBadge;
+import cn.hongguo.tv.cache.WatchBadges;
 import cn.hongguo.tv.cache.WatchRecord;
 
 /** A remote-accessible detail sheet. Opening a sheet never records a viewing. */
@@ -82,34 +85,63 @@ final class SeriesDialog {
         });
         loader.execute(()->{
             try{
-                SeriesEpisodes result = available == null ? SeriesEpisodes.load(api::episodes, selected) : available;
-                Account snapshot=Account.load(activity);
-                if(snapshot.loggedIn()){
-                    try{WatchRecord remote=new AccountApi(activity).resume(snapshot,sid);if(remote!=null&&snapshot.sessionIdentity().equals(Account.load(activity).sessionIdentity()))library.store().merge(snapshot.libraryKey(),remote,false);}catch(Exception ignored){ }
+                if (available != null) { publishEpisodes(request, sid, available, true); return; }
+                DetailCache cache = new DetailCache(activity);
+                DetailCache.Entry cached = cache.get(sid);
+                SeriesEpisodes cachedResult = null;
+                if (cached != null) {
+                    try { cachedResult = SeriesEpisodes.fromResponse(cached.response, selected); }
+                    catch (Exception invalid) { cache.remove(sid); }
                 }
-                activity.runOnUiThread(() -> {
-                    if (!active(request, sid)) return;
-                    episodeFailed=false;
-                    episodes = result.rows;
-                    intro = result.intro;
-                    series.episodeCount = episodes.length();
-                    if (!result.title.isEmpty()) series.title = result.title;
-                    if (!result.cover.isEmpty()) series.cover = result.cover;
-                    Api.Series.applyDetailMetadata(series, result.metadata);
-                    status.setText(episodeStatusText(false, missingResume, episodes.length()));
-                    render();
-                });
+                if (cachedResult != null && cached.fresh) {
+                    publishEpisodes(request, sid, cachedResult, true);
+                    return;
+                }
+                if (cachedResult != null) {
+                    // Stale detail paints immediately; this worker then refreshes it silently.
+                    publishEpisodes(request, sid, cachedResult, false);
+                    try {
+                        JSONObject fresh = api.episodes(sid);
+                        SeriesEpisodes updated = SeriesEpisodes.fromResponse(fresh, selected);
+                        if (DetailCache.usable(sid, fresh)) cache.put(sid, fresh);
+                        publishEpisodes(request, sid, updated, true);
+                    } catch (Exception ignored) { }
+                    return;
+                }
+                JSONObject response = api.episodes(sid);
+                SeriesEpisodes result = SeriesEpisodes.fromResponse(response, selected);
+                if (DetailCache.usable(sid, response)) cache.put(sid, response);
+                publishEpisodes(request, sid, result, true);
             }catch(Exception e){
-                SeriesEpisodes empty = SeriesEpisodes.unavailable(series);
                 activity.runOnUiThread(()->{
                     if(!active(request,sid))return;
                     episodeFailed=true;
-                    episodes=empty.rows;
+                    episodes=new JSONArray();
                     status.setText(episodeStatusText(true, missingResume, 0));
                     render();
                 });
             }
         });
+    }
+
+    private void publishEpisodes(int request, String sid, SeriesEpisodes result, boolean syncRemote) {
+        activity.runOnUiThread(() -> {
+            if (!active(request, sid)) return;
+            episodeFailed=false;
+            episodes = result.rows;
+            intro = result.intro;
+            series.episodeCount = episodes.length();
+            if (!result.title.isEmpty()) series.title = result.title;
+            if (!result.cover.isEmpty()) series.cover = result.cover;
+            Api.Series.applyDetailMetadata(series, result.metadata);
+            status.setText(episodeStatusText(false, missingResume, episodes.length()));
+            render();
+        });
+        if (!syncRemote) return;
+        Account snapshot=Account.load(activity);
+        if(snapshot.loggedIn()){
+            try{WatchRecord remote=new AccountApi(activity).resume(snapshot,sid);if(remote!=null&&snapshot.sessionIdentity().equals(Account.load(activity).sessionIdentity())){library.store().merge(snapshot.libraryKey(),remote,false);activity.runOnUiThread(()->{if(active(request,sid))render();});}}catch(Exception ignored){ }
+        }
     }
     private void loadOverview(boolean refresh,int request,String sid){
         if(dismissed||loader.isShutdown())return;seasonsLoading=true;seasonError="";
@@ -124,6 +156,9 @@ final class SeriesDialog {
         LinearLayout hero=TvUi.row(activity);View cover=TvUi.poster(activity,series.cover,68,90);cover.setTag("detail-cover");hero.addView(cover);LinearLayout copy=TvUi.column(activity);copy.setPadding(dp(14),0,0,0);
         TextView title=TvUi.heading(activity,series.title,20);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(title);TextView meta=TvUi.text(activity,(series.episodeCount>0?"全 "+series.episodeCount+" 集":"剧集信息")+(!series.category.isEmpty()?"  ·  "+series.category:""),13,TvUi.ACCENT);meta.setPadding(0,dp(3),0,dp(3));copy.addView(meta);
         TextView plot=TvUi.text(activity,intro.isEmpty()?"从第一集开始，看看这个故事。":intro,13,TvUi.DIM);plot.setMaxLines(2);plot.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(plot);hero.addView(copy,new LinearLayout.LayoutParams(0,-2,1));body.addView(hero);
+        WatchBadge badge=library.store().watchBadges(library.owner(),java.util.Collections.singletonList(series)).get(series.seriesId);
+        String watchSummary=WatchBadges.summary(badge);
+        if(!watchSummary.isEmpty()){TextView watch=TvUi.text(activity,watchSummary,12,TvUi.ACCENT);watch.setTag("detail-watch");watch.setPadding(0,dp(4),0,0);body.addView(watch);}
         renderMetrics();
         renderTags();
         renderCredits();
@@ -173,6 +208,9 @@ final class SeriesDialog {
         if(!follow.isEmpty()) metrics.add(new String[]{follow,"累计收藏量"});
         String comments=series.detailCommentDisplay();
         if(!comments.isEmpty()) metrics.add(new String[]{comments,"剧评"});
+        if(!series.likeText.isEmpty()) metrics.add(new String[]{series.likeText,"累计点赞"});
+        if(!series.expectText.isEmpty()) metrics.add(new String[]{series.expectText,"期待"});
+        if(!series.reserveText.isEmpty()) metrics.add(new String[]{series.reserveText,"预约"});
         if(metrics.isEmpty())return;
         LinearLayout row=TvUi.row(activity);row.setTag("detail-metrics");row.setPadding(0,dp(12),0,dp(6));
         for(String[] metric:metrics){

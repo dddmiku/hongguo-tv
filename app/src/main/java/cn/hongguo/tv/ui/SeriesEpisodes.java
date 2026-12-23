@@ -25,7 +25,10 @@ final class SeriesEpisodes {
     }
 
     static SeriesEpisodes load(Source source, Api.Series series) throws IOException {
-        JSONObject response = source.episodes(series.seriesId);
+        return fromResponse(source.episodes(series.seriesId), series);
+    }
+
+    static SeriesEpisodes fromResponse(JSONObject response, Api.Series series) throws IOException {
         if (response == null || response.optInt("code", response.optInt("status_code", 0)) != 0) {
             throw new IOException("剧集暂时无法加载");
         }
