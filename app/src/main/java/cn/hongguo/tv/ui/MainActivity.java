@@ -354,7 +354,10 @@ public class MainActivity extends TvActivity {
         card.addView(WatchBadgeView.poster(this,s,posterWidth,posterHeight,badge));TextView title=TvUi.heading(this,s.title,titleSize);title.setMaxLines(titleLines);title.setMinLines(titleLines);title.setGravity(rail?Gravity.START:Gravity.CENTER_HORIZONTAL);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setPadding(dp(2),dp(3),dp(2),0);card.addView(title);
         boolean watched=badge!=null&&badge.watched;String progress=WatchBadges.progressText(badge);
         String subtitle=watched?(progress.isEmpty()?summary:progress):s.episodeCount>0?s.episodeCount+" 集" :s.category;if(subtitle.isEmpty())subtitle=s.category;
-        TextView meta=TvUi.text(this,subtitle,metaSize,watched?TvUi.ACCENT:TvUi.DIM);meta.setGravity(rail?Gravity.START:Gravity.CENTER_HORIZONTAL);meta.setPadding(dp(2),dp(1),dp(2),0);meta.setSingleLine();meta.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(meta);card.setOnClickListener(v->SeriesDialog.show(this,s,library));return card;
+        TextView meta=TvUi.text(this,subtitle,metaSize,watched?TvUi.ACCENT:TvUi.DIM);meta.setGravity(rail?Gravity.START:Gravity.CENTER_HORIZONTAL);meta.setPadding(dp(2),dp(1),dp(2),0);meta.setSingleLine();meta.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(meta);
+        String metricText=s.cardMetricLine();
+        if(!metricText.isEmpty()){TextView metric=TvUi.text(this,metricText,Math.max(9,metaSize-1),TvUi.DIM);metric.setGravity(rail?Gravity.START:Gravity.CENTER_HORIZONTAL);metric.setPadding(dp(2),dp(1),dp(2),0);metric.setSingleLine();metric.setEllipsize(android.text.TextUtils.TruncateAt.END);metric.setTag("series-metric:"+s.seriesId);card.addView(metric);}
+        card.setOnClickListener(v->SeriesDialog.show(this,s,library));return card;
     }
 
     private void filters(){

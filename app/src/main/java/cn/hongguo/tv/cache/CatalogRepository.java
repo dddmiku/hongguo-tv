@@ -28,6 +28,7 @@ public final class CatalogRepository {
     static final long TTL_MS = 14L * 86400000;
     static final int MAX_FILES = 60;
     static final int MAX_FILE_BYTES = 4 * 1024 * 1024;
+    static final long MAX_TOTAL_BYTES = 32L * 1024 * 1024;
 
     private final File directory;
 
@@ -132,9 +133,23 @@ public final class CatalogRepository {
 
     private void prune() {
         File[] files = directory.listFiles((dir, name) -> name.endsWith(".json"));
-        if (files == null || files.length <= MAX_FILES) return;
+        if (files == null || files.length == 0) return;
+        long total = 0;
+        for (File file : files) total += file.length();
+        if (files.length <= MAX_FILES && total <= MAX_TOTAL_BYTES) return;
         Arrays.sort(files, Comparator.comparingLong(File::lastModified));
-        for (int i = 0; i < files.length - MAX_FILES; i++) files[i].delete();
+        int kept = 0;
+        long keptBytes = 0;
+        for (int i = files.length - 1; i >= 0; i--) {
+            File file = files[i];
+            long length = file.length();
+            if (kept < MAX_FILES && (kept == 0 || keptBytes + length <= MAX_TOTAL_BYTES)) {
+                keptBytes += length;
+                kept++;
+            } else {
+                file.delete();
+            }
+        }
     }
 
     private static JSONObject encode(Api.Series series) throws Exception {

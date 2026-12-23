@@ -478,6 +478,7 @@ public class RankPageTest {
         assertEquals("454.2万人预约", row.reserveText);
         assertEquals("", row.likeText);
         assertEquals("4373万热度", row.heatText);
+        assertEquals("4373万热度", row.cardMetricLine());
         assertEquals("8.6", row.score);
         assertTrue(row.metricLine().contains("1452万期待"));
         assertTrue(row.metricLine().contains("454.2万人预约"));
@@ -487,6 +488,8 @@ public class RankPageTest {
                 .put("rec_text_item", new JSONObject().put("RecommendText", "1452万期待")))),
                 false, 1), "short_play", 0).items.get(0);
         assertEquals("1452万期待", onlyExpect.primaryMetric());
+        assertEquals("1452万期待", onlyExpect.cardMetricLine());
+        assertEquals("", onlyExpect.secondaryMetricLine());
     }
 
     @Test public void browseCellHotValueFallsBackWhileSeasonAndHotNoiseStayOutOfTags() throws Exception {

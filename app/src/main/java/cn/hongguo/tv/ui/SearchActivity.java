@@ -297,6 +297,16 @@ public class SearchActivity extends TvActivity {
         total.setPadding(0, dp(3), 0, 0);
         text.addView(total);
 
+        String metric = s.metricLine();
+        if (!metric.isEmpty()) {
+            TextView metricView = TvUi.text(this, metric, 10, TvUi.DIM);
+            metricView.setSingleLine();
+            metricView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            metricView.setPadding(0, dp(2), 0, 0);
+            metricView.setTag("search-metric:" + s.seriesId);
+            text.addView(metricView);
+        }
+
         String summary = WatchBadges.summary(badge);
         if (!summary.isEmpty()) {
             TextView p = TvUi.text(this, summary, 11, TvUi.ACCENT);

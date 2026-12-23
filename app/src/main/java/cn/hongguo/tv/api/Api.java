@@ -1180,11 +1180,23 @@ public final class Api {
         public String primaryMetric() {
             if (!recommendText.isEmpty()) return recommendText;
             if (!heatText.isEmpty()) return heatText;
-            if (!hot.isEmpty()) return hot;
             if (!likeText.isEmpty()) return likeText;
             if (!favoriteText.isEmpty()) return favoriteText;
             if (!expectText.isEmpty()) return expectText;
-            return reserveText;
+            if (!reserveText.isEmpty()) return reserveText;
+            return hot;
+        }
+
+        /** One real metric for a compact TV catalog card (heat first for browse cards). */
+        public String cardMetricLine() {
+            if (!heatText.isEmpty()) return heatText;
+            if (!recommendText.isEmpty()) return recommendText;
+            if (!likeText.isEmpty()) return likeText;
+            if (!favoriteText.isEmpty()) return favoriteText;
+            if (!expectText.isEmpty()) return expectText;
+            if (!reserveText.isEmpty()) return reserveText;
+            if (!score.isEmpty()) return scoreDisplay();
+            return "";
         }
 
         /** All real card metrics without inventing a missing value. */
@@ -1207,10 +1219,10 @@ public final class Api {
             List<String> values = new ArrayList<>();
             if (!heatText.equals(primary)) addMetric(values, heatText);
             if (!recommendText.equals(primary)) addMetric(values, recommendText);
-            addMetric(values, likeText);
-            addMetric(values, favoriteText);
-            addMetric(values, expectText);
-            addMetric(values, reserveText);
+            if (!likeText.equals(primary)) addMetric(values, likeText);
+            if (!favoriteText.equals(primary)) addMetric(values, favoriteText);
+            if (!expectText.equals(primary)) addMetric(values, expectText);
+            if (!reserveText.equals(primary)) addMetric(values, reserveText);
             addMetric(values, score.isEmpty() ? "" : scoreDisplay());
             return TextUtilsJoin(values);
         }

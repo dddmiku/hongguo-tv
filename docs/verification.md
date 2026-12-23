@@ -1,3 +1,31 @@
+# TV 1.3.25 对照桌面版补全片单真实指标与设备回归验收
+
+2026-12-23（Asia/Shanghai），版本 `1.3.25` / `versionCode 41`。正式包名仍为 `cn.hongguo.tv`，沿用原发布签名，同时包含 ARM64 与 ARM32 依赖。
+
+## 对照范围（GitHub `dddmiku/hongguo-desktop` 1.5.29–1.5.40）
+
+- 已移植并验证：1.5.29 榜单与详情真实指标（本次补齐累计点赞、期待、预约与片单/搜索卡片指标展示）、1.5.32 榜单快速首屏与指标/标签去噪、1.5.33 片单/封面磁盘缓存与容量边界、1.5.34 榜单自动连续补批、1.5.35 详情磁盘缓存/焦点预取/榜单竞态、1.5.37–1.5.40 观看徽标（最终只留「看到第 N 季」与已看完/集数进度/进度条）。
+- 平台不适用或 TV 无入口：1.5.29–1.5.31 的 MSE/HLS/fMP4 播放修复（TV 为本地 `MediaPlayer`）；1.5.36「为你推荐/换一批」（TV 无该入口）；1.5.39 Electron 热更新（TV 为完整 APK 更新）；1.5.35 悬浮回到顶部按钮（TV 已有遥控返回键回到顶部，不改焦点导航）。
+
+## 已执行验证
+
+- JVM：`:app:testDebugUnitTest` 为 **49 个 suite / 409 项，0 failure / 0 error / 0 skipped**。
+- Python 工具测试：`python -m unittest discover -s tools -p 'test_*.py'` 为 **59/59** 通过。
+- Debug 构建：`:app:assembleDebug :app:assembleDebugAndroidTest` 成功。
+- Release 构建：`:app:assembleRelease :app:lintRelease` 成功；lint **0 error / 22 warning**，不声称 warning-free。
+- Release APK `app/build/outputs/apk/release/hongguo-tv-1.3.25.apk` 为 **3,322,842 字节**，SHA-256 **`33923ba53746fe2426a8e7e51cd394ef2a508d0a73fd5c3fea84ed1c2f2f01ab`**。
+- 实机（MuMu Android 15 实例 0，`127.0.0.1:16384`，2560×1440，640dpi）安装 `hongguo-tv-1.3.25-qa-debug.apk` 与测试包后实际执行：
+  - `cache.HistoryStoreDeviceTest` **9/9**（含新增观看徽标 SQLite 用例）。
+  - `ui.WatchBadgeViewDeviceTest` **4/4**（真实海报叠加层：看到第 N 季、已看完、进度条、未看过/单季隐藏）。
+  - `ui.CatalogRefreshDeviceTest` **7/7**、`ui.FeaturedFallbackDeviceTest` **2/2**、`ui.ImageLoaderDeviceTest` **5/5**。
+  - `ui.SearchGridDeviceTest` **6/6**、`ui.SearchAndFocusDeviceTest` **17/17**、`ui.HomeResumeDeviceTest` **4/4**、`ui.TvUiDeviceTest` **3/3**。
+  - `ui.RankingsDeviceTest` **5/6**：切榜隔离、延迟结果/错误、失败/空榜重试、首页入口与返回等 5 项通过；`testDenseGridShowsTwelveAndRemoteReachesAllNinetyNine` 在当前 MuMu 默认 640dpi 的 2560×1440 屏幕上失败（viewport 2390×1112，卡片高 294px，仅 9 张完整可见）。已在同一 MuMu 上降级安装基线 **1.3.23（versionCode 39，commit `af78f3e`）** 复测：同一断言同样失败、卡片几何完全一致（`firstTwelveCardGeometry` 相同），确认不是本次改动引入。
+
+## 覆盖与边界
+
+- 本轮新增 `WatchBadgeViewDeviceTest`、`HistoryStoreDeviceTest` 徽标用例与 `RankingsLiveDeviceTest`/排行榜夹具适配；JVM 覆盖观看徽标规则、封面缓存键、片单/详情磁盘缓存、榜单游标与指标/标签解析。
+- 本轮未在实体电视或 ARM32 真机上运行；`RankingsDeviceTest` 的 12 卡首屏断言受当前 MuMu 密度配置影响未通过（基线同样失败），不写成全绿。
+
 # TV 1.3.24 观看徽标、榜单快速首屏与磁盘缓存验收
 
 2026-12-23（Asia/Shanghai），版本 `1.3.24` / `versionCode 40`。正式包名仍为 `cn.hongguo.tv`，沿用原发布签名，同时包含 ARM64 与 ARM32 依赖。

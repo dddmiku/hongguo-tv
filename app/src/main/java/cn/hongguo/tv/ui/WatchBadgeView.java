@@ -42,6 +42,7 @@ final class WatchBadgeView {
         if (!season.isEmpty()) {
             TextView chip = chip(context, season, 0xFFFFFFFF, 0xD91A2638, 8);
             chip.setMaxWidth(TvFocus.dp(context, Math.max(30, widthDp - 4)));
+            chip.setTag("watch-season");
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.TOP | Gravity.END);
@@ -52,6 +53,7 @@ final class WatchBadgeView {
         if (!state.isEmpty()) {
             TextView chip = chip(context, state, 0xFF10202F, 0xF2EAC58B, 8);
             chip.setMaxWidth(TvFocus.dp(context, Math.max(30, widthDp - 4)));
+            chip.setTag("watch-state");
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM | Gravity.START);
@@ -61,6 +63,7 @@ final class WatchBadgeView {
         int percent = WatchBadges.percent(badge);
         if (percent > 0) {
             LinearLayout bar = new LinearLayout(context);
+            bar.setTag("watch-bar");
             bar.setOrientation(LinearLayout.HORIZONTAL);
             bar.setBackgroundColor(0x66000000);
             View fill = new View(context);
