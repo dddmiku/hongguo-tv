@@ -1,3 +1,27 @@
+# TV 1.3.28 客厅大屏设置页与设备回归验收
+
+2026-12-24（Asia/Shanghai），版本 `1.3.28` / `versionCode 44`。正式包名仍为 `cn.hongguo.tv`，沿用原发布签名，同时包含 ARM64 与 ARM32 依赖。
+
+## 已执行验证
+
+- JVM：`:app:testDebugUnitTest` 为 **51 个测试套件 / 424 项，0 failure / 0 error / 0 skipped**；新增 `PlayerPreferencesTest` 覆盖偏好兼容、档位归一、缓存上限与格式化。
+- Python 工具测试：`python -m unittest discover -s tools -p 'test_*.py'` 为 **59/59** 通过。
+- Release 构建与 lint：`:app:assembleRelease :app:lintRelease` 成功，lint **0 error / 25 warning**，不声称 warning-free。
+- AndroidTest：`:app:compileDebugAndroidTestJavaWithJavac --rerun-tasks` 成功；新增 `SettingsDeviceTest` 覆盖首页入口、四分组焦点链、滚动裁剪、偏好持久化、缓存上限与清理、自动更新开关。
+- 实机（MuMu Android 15，2560×1440）最终复跑：
+  - `ui.SettingsDeviceTest` **3/3**；
+  - `ui.PlayerQuickSettingsDeviceTest` **7/7**；
+  - 合并复跑 **10/10**；
+  - 既有关联回归 `ui.HomeResumeDeviceTest` **4/4**；
+  - `ui.TvUiDeviceTest` **2/3**：唯一未过项 `testActualVideoPauseAndExactResume` 等待 180 秒后报「接口无响应（HTTP 200）」，logcat 同时记录真实上游空响应，属于当前直播链路环境问题，未计入设置页通过项。
+- 视觉验收：四分组实机截图保存在 `_work/settings-verify/settings-{playback,storage,account,about}.png`；修复了右栏 `ScrollView` 未裁剪导致滚动卡片覆盖顶栏的问题，最终截图确认滚动内容仅在新视口内绘制。
+- Release APK `app/build/outputs/apk/release/hongguo-tv-1.3.28.apk` 为 **3,346,618 字节**，SHA-256 **`cfc65f56d4ee2e5a696de71a447b26831421667cdfb229d8d68a649b088f021`**。
+
+## 覆盖与边界
+
+- 设置页覆盖播放偏好、视频/封面/片单与详情占用统计、512 MB / 1 GB / 2 GB / 4 GB 缓存上限、分项与一键清理、账号与本机数据入口、自动更新开关、手动检查下载安装与遥控器按键指南；清理不触碰账号、观看历史和追剧数据。
+- 本轮未在实体电视或 ARM32 真机上运行；MuMu 为 Android 15 ARM64/Houdini。`TvUiDeviceTest` 的直播链路失败已如实保留，不写成全绿。
+
 # TV 1.3.25 对照桌面版补全片单真实指标与设备回归验收
 
 2026-12-23（Asia/Shanghai），版本 `1.3.25` / `versionCode 41`。正式包名仍为 `cn.hongguo.tv`，沿用原发布签名，同时包含 ARM64 与 ARM32 依赖。

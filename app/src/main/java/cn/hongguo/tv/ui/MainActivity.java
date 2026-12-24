@@ -129,6 +129,7 @@ public class MainActivity extends TvActivity {
         header.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         addNav("搜索",false,()->startActivity(new Intent(this,SearchActivity.class)),"nav-search",15,12);
         accountBtn=addNav(Account.load(this).loggedIn()?"账号":"登录",false,()->startActivity(new Intent(this,AccountActivity.class)),"nav-account",15,12);
+        addNav("设置",false,()->startActivity(new Intent(this,SettingsActivity.class)),"nav-settings",15,12);
         updateBtn=addNav("更新",false,this::checkUpdate,"nav-update",15,12);linkNavigation();
         if(oldTag!=null){View restored=header.findViewWithTag(oldTag);if(restored!=null)restored.requestFocus();}
     }
@@ -528,7 +529,7 @@ public class MainActivity extends TvActivity {
         });
     }
 
-    private void autoCheckUpdate(){long previous=getPreferences(0).getLong("update_checked",0);if(System.currentTimeMillis()-previous<86400000)return;new Thread(()->{cn.hongguo.tv.update.Updater.Result result=cn.hongguo.tv.update.Updater.check(this);runOnUiThread(()->{if(isDestroyed())return;if(result.ok)getPreferences(0).edit().putLong("update_checked",System.currentTimeMillis()).apply();if(result.updateAvailable){updateBtn.setText("更新 •");updateBtn.setTextColor(TvUi.ACCENT);}});},"tv-update-check").start();}
+    private void autoCheckUpdate(){if(!cn.hongguo.tv.cache.PlayerPreferences.autoCheckUpdate(this))return;long previous=getPreferences(0).getLong("update_checked",0);if(System.currentTimeMillis()-previous<86400000)return;new Thread(()->{cn.hongguo.tv.update.Updater.Result result=cn.hongguo.tv.update.Updater.check(this);runOnUiThread(()->{if(isDestroyed())return;if(result.ok)getPreferences(0).edit().putLong("update_checked",System.currentTimeMillis()).apply();if(result.updateAvailable){updateBtn.setText("更新 •");updateBtn.setTextColor(TvUi.ACCENT);}});},"tv-update-check").start();}
     @Override protected void onResume(){super.onResume();resumed=true;if(library!=null){library.observe(libraryChanged);updateAccount();library.sync(false);library.uploadPending();resumePendingInstall();if(!sections.isEmpty())render();}}
     @Override protected void onPause(){resumed=false;clearResume(resumeRequest);if(library!=null)library.unobserve(libraryChanged);super.onPause();}
     @Override protected void onDestroy(){generation++;focusHandler.removeCallbacks(prefetchRun);loaders.shutdownNow();resumeLoader.shutdownNow();prefetchLoader.shutdownNow();if(library!=null)library.unobserve(libraryChanged);super.onDestroy();}

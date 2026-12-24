@@ -238,9 +238,9 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         seasons = new SeasonRepository(api);
         seasonPlayback.enter(seriesId, playbackIdentity);
         requestedStartPosition = getIntent().getLongExtra("start_position_ms",-1);
-        autoplay = getPreferences(0).getBoolean("autoplay",true);
-        capIndex = Math.max(0,Math.min(CAPS.length-1,getPreferences(0).getInt("quality",0)));
-        speedIndex = Math.max(0,Math.min(SPEEDS.length-1,getPreferences(0).getInt("speed",0)));
+        autoplay = cn.hongguo.tv.cache.PlayerPreferences.autoplay(this);
+        capIndex = Math.max(0, Math.min(CAPS.length - 1, cn.hongguo.tv.cache.PlayerPreferences.quality(this)));
+        speedIndex = Math.max(0, Math.min(SPEEDS.length - 1, cn.hongguo.tv.cache.PlayerPreferences.speed(this)));
         preparer = new EpisodePreparer(cache);
         account = new cn.hongguo.tv.account.AccountApi(this);
         // 沿用上次选的画面比例模式
@@ -1696,7 +1696,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (selected < 0 || selected >= CAPS.length || selected == capIndex) return;
         long at = currentPlaybackPosition();
         capIndex = selected;
-        getPreferences(0).edit().putInt("quality",capIndex).apply();
+        cn.hongguo.tv.cache.PlayerPreferences.setQuality(this, capIndex);
         actualDefinition = "";
         setStatus("切换到 " + CAP_NAMES[capIndex] + "…");
         updateQualityLabel();
@@ -1725,7 +1725,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private void selectSpeed(int selected) {
         if (selected < 0 || selected >= SPEEDS.length || selected == speedIndex) return;
         speedIndex = selected;
-        getPreferences(0).edit().putInt("speed",speedIndex).apply();
+        cn.hongguo.tv.cache.PlayerPreferences.setSpeed(this, speedIndex);
         applySpeed();
         setStatus("倍速 " + trimSpeed() + "×");
         updateQuickLabels();
@@ -1866,7 +1866,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
 
     private void toggleAutoplay() {
         autoplay = !autoplay;
-        getPreferences(0).edit().putBoolean("autoplay", autoplay).apply();
+        cn.hongguo.tv.cache.PlayerPreferences.setAutoplay(this, autoplay);
         if (!autoplay) {
             cancelSeasonWork();
             // Disabling continuation must still allow the current episode's natural end UI.

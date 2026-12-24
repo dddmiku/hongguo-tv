@@ -125,6 +125,28 @@ public final class CatalogRepository {
         if (target.exists()) target.delete();
     }
 
+    public synchronized long usedBytes() {
+        File[] files = directory.listFiles();
+        if (files == null) return 0L;
+        long total = 0L;
+        for (File file : files) {
+            if (file.isFile()) {
+                total += file.length();
+            }
+        }
+        return total;
+    }
+
+    public synchronized void clear() {
+        File[] files = directory.listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            if (file.isFile()) {
+                file.delete();
+            }
+        }
+    }
+
     private static boolean replace(File part, File dst) {
         if (part.renameTo(dst)) return true;
         if (dst.exists()) dst.delete();

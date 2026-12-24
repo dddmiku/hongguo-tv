@@ -26,13 +26,16 @@ public final class MediaCache {
 
     private static final String TAG = "HgCache";
 
-    /** 缓存上限。超了按最久未使用删除。 */
+    /** 默认缓存上限（未配置时回退）。超了按最久未使用删除。 */
     private static final long MAX_BYTES = 2L * 1024 * 1024 * 1024;
 
+    private final Context appContext;
     private final File dir;
 
     public MediaCache(Context ctx) {
-        this.dir = new File(ctx.getCacheDir(), "media");
+        Context app = ctx.getApplicationContext();
+        this.appContext = app != null ? app : ctx;
+        this.dir = new File(this.appContext.getCacheDir(), "media");
         if (!dir.isDirectory() && !dir.mkdirs()) {
             Log.w(TAG, "缓存目录创建失败: " + dir);
         }
@@ -65,6 +68,7 @@ public final class MediaCache {
         if (files == null) {
             return;
         }
+        long maxBytes = appContext != null ? PlayerPreferences.mediaCacheMaxBytes(appContext) : MAX_BYTES;
         long total = 0;
         java.util.List<File> alive = new java.util.ArrayList<>();
         for (File f : files) {
@@ -81,14 +85,14 @@ public final class MediaCache {
             total += f.length();
             alive.add(f);
         }
-        if (total <= MAX_BYTES) {
+        if (total <= maxBytes) {
             return;
         }
         // 最久未访问的排前面
         java.util.Collections.sort(alive, (a, b) ->
                 Long.compare(a.lastModified(), b.lastModified()));
         for (File f : alive) {
-            if (total <= MAX_BYTES) {
+            if (total <= maxBytes) {
                 break;
             }
             long len = f.length();
@@ -111,6 +115,20 @@ public final class MediaCache {
             }
         }
         return total;
+    }
+
+    /** 明文 .mp4 缓存文件数。 */
+    public int fileCount() {
+        int count = 0;
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (f.isFile() && f.getName().endsWith(".mp4")) {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     /** 清空全部缓存。 */

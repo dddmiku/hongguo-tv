@@ -75,6 +75,36 @@ public final class CoverDiskCache {
         }
     }
 
+    public static long usedBytes(Context context) {
+        if (context == null) return 0L;
+        synchronized (LOCK) {
+            File directory = directory(context);
+            File[] files = directory.listFiles();
+            if (files == null) return 0L;
+            long total = 0L;
+            for (File file : files) {
+                if (file.isFile()) {
+                    total += file.length();
+                }
+            }
+            return total;
+        }
+    }
+
+    public static void clear(Context context) {
+        if (context == null) return;
+        synchronized (LOCK) {
+            File directory = directory(context);
+            File[] files = directory.listFiles();
+            if (files == null) return;
+            for (File file : files) {
+                if (file.isFile()) {
+                    file.delete();
+                }
+            }
+        }
+    }
+
     private static void prune(File directory) {
         File[] files = directory.listFiles((dir, name) -> name.endsWith(".jpg"));
         if (files == null || files.length == 0) return;

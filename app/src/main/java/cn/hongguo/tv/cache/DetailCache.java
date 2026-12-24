@@ -111,6 +111,28 @@ public final class DetailCache {
         file(sid).delete();
     }
 
+    public synchronized long usedBytes() {
+        File[] files = directory.listFiles();
+        if (files == null) return 0L;
+        long total = 0L;
+        for (File file : files) {
+            if (file.isFile()) {
+                total += file.length();
+            }
+        }
+        return total;
+    }
+
+    public synchronized void clear() {
+        File[] files = directory.listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            if (file.isFile()) {
+                file.delete();
+            }
+        }
+    }
+
     private void prune() {
         File[] files = directory.listFiles((dir, name) -> name.endsWith(".json"));
         if (files == null || files.length <= MAX_FILES) return;
