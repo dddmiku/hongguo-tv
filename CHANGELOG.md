@@ -1,5 +1,13 @@
 # 更新日志
 
+## 1.3.26 · 2026-12-24
+
+版本代码为 42。
+
+- 修复部分投影仪与电视盒子（Android 7–8.1 或精简 Skia HEIF 支持的 Android 9+ ROM）网络正常但主页封面无法显示的问题（#7）：`ImageLoader` 升级为三层兼容解码（`BitmapFactory` → Android 9+ 软件 `ImageDecoder` → 新增零依赖 `HeicDecoder` 纯 Java ISOBMFF 解析 + `MediaCodec` 软件 HEVC 单帧解码），解码后自动转为标准 JPEG 写入 `CoverDiskCache`；同时显式支持最多 2 次 HTTP/HTTPS 重定向与瞬时网络 I/O 异常重试。
+- 修复部分设备（如 Android TV 14 / HyperOS 3）连续观看 2–3 集后自动连播失效、停在集尾黑屏的问题（#8）：将 `OnCompletionListener` 内的切集与 `MediaPlayer` 销毁/重建改为异步投递（切集间隙通过 `pendingAutoAdvance` 保持窗口常亮不断档），`releasePlayer()` 释放前安全 `reset()`，为 `MediaPlayer` 显式配置与音频焦点一致的 `AudioAttributes`，并消除默认 `1.0×` 倍速起播时多余的 `setPlaybackParams → pause → start` 状态震荡。
+- 加固自动连播结束判定与漏回调兜底：`PlaybackEndGuard` 容忍最高 1.5 秒音视频轨长偏差与短暂回调抖动，并新增 `stalledAtEnd()` 集尾停播恢复机制，在系统漏发 `OnCompletionListener` 时由 500ms `ticker` 自动接管切集；同时在换集时同步刷新 `MediaSession` 的 `MediaMetadata`，加固 `EpisodeLoad` 线程退出判定、`toggleAutoplay()` 重开与 `seekBy()` 超时自恢复。
+
 ## 1.3.25 · 2026-12-23
 
 版本代码为 41。

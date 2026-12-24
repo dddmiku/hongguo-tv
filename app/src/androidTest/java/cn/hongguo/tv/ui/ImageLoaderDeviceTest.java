@@ -9,6 +9,7 @@ import android.widget.ImageView;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.net.InetAddress;
@@ -183,6 +184,63 @@ public class ImageLoaderDeviceTest extends InstrumentationTestCase {
         assertEquals("失败任务必须清理，允许一次明确重试", 2, route.requests.get());
     }
 
+    public void testRedirectedImageLoadsSuccessfully() throws Exception {
+        Route target = server.image("/redirect-target.png", Color.GREEN, false, 0);
+        Route redirect = server.redirect("/redirect-src.png", "/redirect-target.png");
+        ImageView view = main(() -> {
+            ImageView value = image();
+            ImageLoader.load(value, redirect.url);
+            return value;
+        });
+        waitFor("HTTP 302 重定向后的封面未完成加载", () -> hasColor(view, Color.GREEN));
+        awaitLoaderIdle();
+        assertEquals(1, redirect.requests.get());
+        assertEquals(1, target.requests.get());
+    }
+
+    public void testHeicFallbackDecoderAndImageLoaderDecodeSingleFrameHeic() throws Exception {
+        byte[] heic = readAsset("green-fixture.heic");
+        assertTrue("测试 HEIC 样本应通过 HEIC 头校验", HeicDecoder.looksLikeHeic(heic));
+        assertNotNull("测试 HEIC 样本应被纯 Java 解析器解析", HeicDecoder.parse(heic));
+
+        Bitmap direct = HeicDecoder.decode(heic, 400);
+        assertNotNull("HeicDecoder 兜底解码返回空", direct);
+        assertEquals(64, direct.getWidth());
+        assertEquals(64, direct.getHeight());
+        int directPixel = direct.getPixel(32, 32);
+        assertTrue("HeicDecoder 色彩解码偏差过大: #" + Integer.toHexString(directPixel),
+                Color.green(directPixel) > 150 && Color.red(directPixel) < 80 && Color.blue(directPixel) < 80);
+        // 解出的软件位图必须能被 CoverDiskCache 压缩为 JPEG
+        ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+        assertTrue("HeicDecoder 输出位图无法压缩为 JPEG",
+                direct.compress(Bitmap.CompressFormat.JPEG, 86, jpeg) && jpeg.size() > 0);
+        direct.recycle();
+
+        Route route = server.raw("/cover.heic", "image/heic", heic);
+        ImageView view = main(() -> {
+            ImageView value = image();
+            ImageLoader.load(value, route.url);
+            return value;
+        });
+        waitFor("ImageLoader 未能加载 HEIC 封面", () -> {
+            if (!(view.getDrawable() instanceof BitmapDrawable)) return false;
+            Bitmap b = ((BitmapDrawable) view.getDrawable()).getBitmap();
+            return b != null && b.getWidth() == 64 && b.getHeight() == 64;
+        });
+        awaitLoaderIdle();
+        assertEquals(1, route.requests.get());
+    }
+
+    private byte[] readAsset(String name) throws IOException {
+        try (InputStream in = getInstrumentation().getContext().getAssets().open(name)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
+    }
+
     private static final class CountingImageView extends ImageView {
         int deliveries;
         CountingImageView(android.content.Context context) { super(context); }
@@ -195,12 +253,19 @@ public class ImageLoaderDeviceTest extends InstrumentationTestCase {
     private static final class Route {
         final String url;
         final byte[] bytes;
+        final String contentType;
+        final String redirectLocation;
         final AtomicInteger requests = new AtomicInteger();
         final AtomicInteger failures;
         final CountDownLatch started = new CountDownLatch(1);
         final CountDownLatch release;
         Route(String url, byte[] bytes, boolean delayed, int failures) {
+            this(url, bytes, "image/png", null, delayed, failures);
+        }
+        Route(String url, byte[] bytes, String contentType, String redirectLocation, boolean delayed, int failures) {
             this.url = url; this.bytes = bytes;
+            this.contentType = contentType;
+            this.redirectLocation = redirectLocation;
             this.release = new CountDownLatch(delayed ? 1 : 0);
             this.failures = new AtomicInteger(failures);
         }
@@ -242,6 +307,18 @@ public class ImageLoaderDeviceTest extends InstrumentationTestCase {
             routes.put(path, route);
             return route;
         }
+        Route raw(String path, String contentType, byte[] bytes) {
+            Route route = new Route("http://127.0.0.1:" + listener.getLocalPort() + path,
+                    bytes, contentType, null, false, 0);
+            routes.put(path, route);
+            return route;
+        }
+        Route redirect(String path, String location) {
+            Route route = new Route("http://127.0.0.1:" + listener.getLocalPort() + path,
+                    new byte[0], "text/plain", location, false, 0);
+            routes.put(path, route);
+            return route;
+        }
         private static String line(BufferedInputStream input) throws IOException {
             ByteArrayOutputStream value = new ByteArrayOutputStream();
             for (int b; (b = input.read()) != -1 && b != '\n'; ) {
@@ -257,22 +334,30 @@ public class ImageLoaderDeviceTest extends InstrumentationTestCase {
                 String[] request = line(input).split(" ", 3);
                 for (int i = 0; i < 32 && !line(input).isEmpty(); i++) { }
                 Route route = request.length > 1 ? routes.get(request[1]) : null;
-                if (route == null) { respond(connection, 404, new byte[0]); return; }
+                if (route == null) { respond(connection, 404, "image/png", null, new byte[0]); return; }
                 route.requests.incrementAndGet();
                 route.started.countDown();
                 if (!route.release.await(8, TimeUnit.SECONDS)) return;
+                if (route.redirectLocation != null) {
+                    respond(connection, 302, route.contentType, route.redirectLocation, new byte[0]);
+                    return;
+                }
                 boolean failed = route.failures.getAndUpdate(value -> Math.max(0, value - 1)) > 0;
-                respond(connection, failed ? 503 : 200, failed ? new byte[0] : route.bytes);
+                respond(connection, failed ? 503 : 200, route.contentType, null, failed ? new byte[0] : route.bytes);
             } catch (Exception ignored) {
                 // Closing a fixture in tearDown deliberately interrupts any outstanding request.
             } finally { sockets.remove(socket); }
         }
-        private static void respond(Socket socket, int code, byte[] bytes) throws IOException {
+        private static void respond(Socket socket, int code, String contentType, String location, byte[] bytes) throws IOException {
             OutputStream out = socket.getOutputStream();
-            String status = code == 200 ? "200 OK" : code == 503 ? "503 Service Unavailable" : "404 Not Found";
-            String headers = "HTTP/1.1 " + status + "\r\nContent-Type: image/png\r\nContent-Length: "
-                    + bytes.length + "\r\nConnection: close\r\n\r\n";
-            out.write(headers.getBytes(StandardCharsets.US_ASCII)); out.write(bytes); out.flush();
+            String status = code == 200 ? "200 OK" : code == 302 ? "302 Found"
+                    : code == 503 ? "503 Service Unavailable" : "404 Not Found";
+            StringBuilder headers = new StringBuilder();
+            headers.append("HTTP/1.1 ").append(status).append("\r\n");
+            if (location != null) headers.append("Location: ").append(location).append("\r\n");
+            headers.append("Content-Type: ").append(contentType).append("\r\n");
+            headers.append("Content-Length: ").append(bytes.length).append("\r\nConnection: close\r\n\r\n");
+            out.write(headers.toString().getBytes(StandardCharsets.US_ASCII)); out.write(bytes); out.flush();
         }
         void close() throws Exception {
             closed = true;

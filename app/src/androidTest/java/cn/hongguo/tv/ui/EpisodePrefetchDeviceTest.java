@@ -197,4 +197,33 @@ public class EpisodePrefetchDeviceTest extends InstrumentationTestCase {
         PreparationCancellation cancellation=(PreparationCancellation)main(()->job("cancellation"));
         main(()->{activity.finish();return null;});await(()->activity.isDestroyed(),4000);assertTrue(cancellation.cancelled());
     }
+    public void testMultiEpisodeContinuousAutoplayAcrossFourEpisodes()throws Exception {
+        open(true);
+        await(()->job("file")!=null,8000);
+        assertTrue("第 1 集播放期间必须保持屏幕常亮",keepScreenOn());
+        for (int target = 1; target <= 3; target++) {
+            final int expectedIndex = target;
+            await(()->(Integer)field("index")==expectedIndex&&(Boolean)field("prepared")
+                    &&((MediaPlayer)field("player")).getCurrentPosition()>100,18000);
+            assertEquals("第 "+(target+1)+" 集预加载必须被复用而不重复下载",1,count(target+1,1080));
+            assertTrue("连续自动连播到第 "+(target+1)+" 集后不能丢失常亮",keepScreenOn());
+        }
+        await(()->job("file")!=null,8000);
+        assertEquals("第 4 集播放期间应预加载第 5 集",1,count(5,1080));
+    }
+    public void testStalledAtEndFallbackAdvancesWhenCompletionCallbackIsMissed()throws Exception {
+        open(true);
+        await(()->job("file")!=null,8000);
+        main(()->{
+            ((MediaPlayer)field("player")).setOnCompletionListener(null);
+            return null;
+        });
+        await(()->(Integer)field("index")==1&&(Boolean)field("prepared")
+                &&((MediaPlayer)field("player")).getCurrentPosition()>100,22000);
+        assertEquals("兜底连播同样必须复用预加载文件",1,count(2,1080));
+        assertTrue("兜底连播切集后不能丢失常亮",keepScreenOn());
+        WatchRecord record=HistoryStore.get(activity).find((String)main(()->field("playbackOwner")),"9900000000000000004");
+        assertEquals(1,record.episode);
+        assertEquals(12000L,record.position);
+    }
 }

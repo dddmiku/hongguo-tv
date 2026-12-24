@@ -24,6 +24,8 @@ final class PlayerPlaybackSession {
     private AudioFocusRequest focusRequest;
     private boolean hasAudioFocus;
     private boolean active;
+    private String lastTitle;
+    private long lastDurationMs = -1;
 
     PlayerPlaybackSession(Context context) {
         this.context = context.getApplicationContext();
@@ -40,18 +42,27 @@ final class PlayerPlaybackSession {
         }
         try {
             ensureSession();
+            boolean becameActive = false;
             if (!active) {
                 if (!requestAudioFocus()) return;
                 active = true;
+                becameActive = true;
                 if (session != null) {
                     session.setActive(true);
-                    session.setMetadata(new MediaMetadata.Builder()
-                            .putString(MediaMetadata.METADATA_KEY_TITLE, title == null ? "" : title)
-                            .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(0L, durationMs))
-                            .build());
                 }
             }
             if (session != null) {
+                String safeTitle = title == null ? "" : title;
+                long safeDuration = Math.max(0L, durationMs);
+                boolean durationChanged = safeDuration > 0 && safeDuration != lastDurationMs;
+                if (becameActive || !safeTitle.equals(lastTitle) || durationChanged) {
+                    lastTitle = safeTitle;
+                    lastDurationMs = safeDuration > 0 ? safeDuration : Math.max(0L, lastDurationMs);
+                    session.setMetadata(new MediaMetadata.Builder()
+                            .putString(MediaMetadata.METADATA_KEY_TITLE, lastTitle)
+                            .putLong(MediaMetadata.METADATA_KEY_DURATION, lastDurationMs)
+                            .build());
+                }
                 boolean playing = playbackState == PlaybackState.STATE_PLAYING;
                 long actions = playing
                         ? PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
@@ -70,6 +81,8 @@ final class PlayerPlaybackSession {
 
     void deactivate() {
         active = false;
+        lastTitle = null;
+        lastDurationMs = -1;
         try {
             if (session != null) {
                 session.setActive(false);

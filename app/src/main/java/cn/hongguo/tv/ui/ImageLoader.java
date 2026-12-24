@@ -2,17 +2,21 @@ package cn.hongguo.tv.ui;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
 import android.content.Context;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.util.LruCache;
 import android.widget.ImageView;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -36,6 +40,9 @@ import cn.hongguo.tv.cache.CoverDiskCache;
 final class ImageLoader {
 
     private static final String TAG = "HgImg";
+    private static final int TARGET_WIDTH = 400;
+    private static final int MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_REDIRECTS = 2;
 
     /** 内存缓存按 1/8 可用内存分配，够放几十张封面。 */
     private static final LruCache<String, Bitmap> CACHE =
@@ -140,35 +147,124 @@ final class ImageLoader {
     }
 
     private static Bitmap fetch(String url) {
-        HttpURLConnection c = null;
-        try {
-            c = (HttpURLConnection) new URL(url).openConnection();
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(12000);
-            c.setRequestProperty("User-Agent", "Mozilla/5.0");
-            try (InputStream in = c.getInputStream()) {
-                // 先读进内存再解码：inSampleSize 需要流长度，
-                // 而封面 URL 常带签名参数，Content-Length 不一定给。
-                byte[] data = readAll(in, 4 * 1024 * 1024);
-                if (data == null) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                byte[] data = downloadBytes(url);
+                if (data == null || data.length == 0) {
                     return null;
                 }
-                BitmapFactory.Options o = new BitmapFactory.Options();
-                o.inJustDecodeBounds = true;
-                BitmapFactory.decodeByteArray(data, 0, data.length, o);
-                // 封面显示宽度约 200dp，超过 400px 就没必要留原图
-                o.inSampleSize = sample(o.outWidth, 400);
-                o.inJustDecodeBounds = false;
-                return BitmapFactory.decodeByteArray(data, 0, data.length, o);
-            }
-        } catch (Throwable e) {
-            Log.d(TAG, "取图失败：" + e.getClass().getSimpleName());
-            return null;
-        } finally {
-            if (c != null) {
-                c.disconnect();
+                return decode(data, TARGET_WIDTH);
+            } catch (IOException transientIo) {
+                if (attempt == 0) {
+                    try {
+                        Thread.sleep(250);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                        return null;
+                    }
+                    continue;
+                }
+                Log.d(TAG, "取图失败：" + transientIo.getClass().getSimpleName());
+                return null;
+            } catch (Throwable e) {
+                Log.d(TAG, "取图失败：" + e.getClass().getSimpleName());
+                return null;
             }
         }
+        return null;
+    }
+
+    /**
+     * 下载图片原始字节：显式处理最多 2 次 HTTP/HTTPS 重定向。
+     * 非 2xx HTTP 状态码直接返回 null（不重试，保证上游限流/错误快速失败）；
+     * 仅瞬时网络 I/O 异常向上抛出，由上层轻量重试一次。
+     */
+    private static byte[] downloadBytes(String url) throws IOException {
+        URL current = new URL(url);
+        for (int redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) current.openConnection();
+                c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(12000);
+                c.setRequestProperty("User-Agent", "Mozilla/5.0");
+                c.setRequestProperty("Accept", "image/jpeg,image/webp,image/png,image/heic,image/heif,image/*;q=0.5");
+                int code = c.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                        || code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == HttpURLConnection.HTTP_SEE_OTHER
+                        || code == 307 || code == 308) {
+                    String location = c.getHeaderField("Location");
+                    if (location == null || location.isEmpty() || redirects == MAX_REDIRECTS) {
+                        return null;
+                    }
+                    URL next = new URL(current, location);
+                    String protocol = next.getProtocol();
+                    if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
+                        return null;
+                    }
+                    current = next;
+                    continue;
+                }
+                if (code < 200 || code >= 300) {
+                    Log.d(TAG, "取图响应异常：HTTP " + code);
+                    return null;
+                }
+                try (InputStream in = c.getInputStream()) {
+                    return readAll(in, MAX_IMAGE_BYTES);
+                }
+            } finally {
+                if (c != null) {
+                    c.disconnect();
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 三层兼容解码：
+     *   1. BitmapFactory（JPEG/PNG/WebP 及原生支持 HEIC 设备的快路径）；
+     *   2. Android 9+ ImageDecoder（强制软件位图，保证可压缩进 CoverDiskCache）；
+     *   3. HeicDecoder（兜底 API 24–27 以及精简 Skia HEIF 支持的投影仪/电视 ROM）。
+     */
+    static Bitmap decode(byte[] data, int targetWidth) {
+        if (data == null || data.length == 0) return null;
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, o);
+            if (o.outWidth > 0 && o.outHeight > 0) {
+                o.inSampleSize = sample(o.outWidth, targetWidth);
+                o.inJustDecodeBounds = false;
+                Bitmap bitmap = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                if (bitmap != null && bitmap.getWidth() > 0 && bitmap.getHeight() > 0) {
+                    return bitmap;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                Bitmap bitmap = ImageDecoder.decodeBitmap(
+                        ImageDecoder.createSource(ByteBuffer.wrap(data)),
+                        (decoder, info, source) -> {
+                            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                            int w = info.getSize().getWidth();
+                            int h = info.getSize().getHeight();
+                            if (targetWidth > 0 && w > targetWidth * 2 && h > 0) {
+                                int dstH = Math.max(1, Math.round(h * (targetWidth / (float) w)));
+                                decoder.setTargetSize(targetWidth, dstH);
+                            }
+                        });
+                if (bitmap != null && bitmap.getWidth() > 0 && bitmap.getHeight() > 0) {
+                    return bitmap;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return HeicDecoder.decode(data, targetWidth);
     }
 
     private static int sample(int w, int target) {
@@ -179,7 +275,7 @@ final class ImageLoader {
         return s;
     }
 
-    private static byte[] readAll(InputStream in, int limit) throws Exception {
+    private static byte[] readAll(InputStream in, int limit) throws IOException {
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         byte[] buf = new byte[16384];
         int n;

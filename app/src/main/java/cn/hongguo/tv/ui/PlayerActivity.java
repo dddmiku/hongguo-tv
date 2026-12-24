@@ -147,6 +147,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         File file;
         String definition = "";
         int request;
+        volatile boolean finished;
         EpisodeLoad(String series, String identity, Ep episode, int index, int cap) {
             this.series=series;this.identity=identity;this.vid=episode.vid;
             this.number=episode.num;this.episodeIndex=index;this.cap=cap;
@@ -160,7 +161,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private int favoriteGeneration;
     private boolean userPaused, seeking, armAfterSeekAdvance;
     private boolean playbackWanted = true;
-    private boolean preparingPlayer, playbackFailed;
+    private boolean preparingPlayer, playbackFailed, pendingAutoAdvance;
     private int seekSettledPosition;
     private PlayerPlaybackSession playbackSession;
     private long lastSessionUpdateMs;
@@ -742,6 +743,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         }
         playbackFailed = false;
         preparingPlayer = false;
+        pendingAutoAdvance = false;
         flushProgress();
         cancelEpisodePreparation();
         cancelSeasonWork();
@@ -763,7 +765,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         final EpisodeLoad job = warm != null ? warm : new EpisodeLoad(seriesId, playbackIdentity, ep, i, CAPS[capIndex]);
         job.request = request; activeEpisodeLoad = job; episodePreparation = job.cancellation;
         if (job.file != null && job.file.isFile() && job.file.length() > 0) acceptEpisode(job);
-        else if (warm == null || job.file != null) loadEpisode(job);
+        else if (warm == null || job.finished || job.file != null) loadEpisode(job);
         refreshKeepScreenOn();
         checkSeasonTail();
     }
@@ -839,7 +841,10 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                     String message = failure.getMessage();
                     episodeFailed(job, message == null || message.isEmpty() ? "取流失败，请稍后重试" : message);
                 }
-            } finally { job.cancellation.finished(); }
+            } finally {
+                job.finished = true;
+                job.cancellation.finished();
+            }
         }, job.request == 0 ? "episode-prefetch" : "episode-load").start();
     }
 
@@ -887,7 +892,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     }
 
     private boolean playbackLoading() {
-        return activeEpisodeLoad != null || pendingFile != null || preparingPlayer
+        return activeEpisodeLoad != null || pendingFile != null || preparingPlayer || pendingAutoAdvance
                 || switchingSeason || autoplay && nextPreparing
                 || seasonPlayback.ended() && overviewBusy;
     }
@@ -960,6 +965,10 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         playbackEnd.reset(); completedPosition = -1;
         try {
             player = new MediaPlayer();
+            player.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build());
             player.setDisplay(surface.getHolder());
             player.setDataSource(f.getAbsolutePath());
             player.setOnVideoSizeChangedListener((mp, w, h) -> {
@@ -982,7 +991,6 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                 if (at > 0) {
                     mp.seekTo((int) at);
                 }
-                applySpeed();
                 setStatus("播放中" + (at > 0 ? "（续播）" : ""));
                 userPaused = !playbackWanted;
                 seeking = false;
@@ -991,6 +999,9 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                     seasonPlayback.armCompletion();
                     if(foreground)mp.start();
                 } else setStatus("已暂停");
+                if (SPEEDS[speedIndex] != 1.0f) {
+                    applySpeed();
+                }
                 startTicker();
                 scheduleHideOverlay();
                 refreshKeepScreenOn();
@@ -999,23 +1010,12 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             });
             player.setOnCompletionListener(mp -> {
                 if (!currentPlayer(mp, request) || !seasonPlayback.completionArmed()
-                        || userPaused || seeking || !completedNearEnd(mp)) return;
-                completedPosition = mp.getDuration();
-                flushProgress();
-                if (!foreground || switchingSeason) return;
-                if (autoplay && index + 1 < episodes.size()) {
-                    play(index + 1);
-                } else if (autoplay) {
-                    seasonPlayback.completed();
-                    continueAtSeasonEnd();
-                } else {
-                    setStatus(autoplay?"已是最后一集":"本集播放完毕");
-                    showOverlay();
-                }
-                refreshKeepScreenOn();
+                        || userPaused || seeking || completedPosition >= 0 || !completedNearEnd(mp)) return;
+                handleNaturalCompletion(mp, request);
             });
             player.setOnSeekCompleteListener(mp -> {
                 if (!currentPlayer(mp, request) || !seeking) return;
+                ui.removeCallbacks(seekWatchdog);
                 seeking = false;
                 seekSettledPosition = mp.getCurrentPosition();
                 armAfterSeekAdvance = !userPaused;
@@ -1042,6 +1042,59 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             return playbackEnd.nearEnd(decoder.getCurrentPosition(), duration,
                     android.os.SystemClock.elapsedRealtime(), decoder.isPlaying());
         } catch (IllegalStateException error) { return false; }
+    }
+
+    /**
+     * Handles natural episode completion outside the native MediaPlayer callback
+     * stack so releasing the old decoder and attaching the next one to the same
+     * SurfaceHolder never re-enters NuPlayer's completion dispatch.
+     */
+    private void handleNaturalCompletion(MediaPlayer mp, int request) {
+        int dur = 0;
+        try {
+            dur = mp.getDuration();
+        } catch (IllegalStateException ignored) { }
+        if (dur <= 0 && playbackDurationProbe > 0) dur = playbackDurationProbe;
+        completedPosition = Math.max(0, dur);
+        flushProgress();
+        ui.removeCallbacks(ticker);
+        if (!foreground || switchingSeason) {
+            refreshKeepScreenOn();
+            return;
+        }
+        if (!autoplay) {
+            setStatus("本集播放完毕");
+            showOverlay();
+            refreshKeepScreenOn();
+            return;
+        }
+        pendingAutoAdvance = true;
+        refreshKeepScreenOn();
+        ui.post(() -> {
+            if (request != loadGeneration || !playbackUiActive() || !foreground
+                    || !samePlaybackAccount() || userPaused || switchingSeason) {
+                pendingAutoAdvance = false;
+                refreshKeepScreenOn();
+                return;
+            }
+            advanceAfterCompletion();
+        });
+    }
+
+    private void advanceAfterCompletion() {
+        pendingAutoAdvance = false;
+        if (!autoplay) {
+            setStatus("本集播放完毕");
+            showOverlay();
+            refreshKeepScreenOn();
+            return;
+        }
+        if (index + 1 < episodes.size()) {
+            play(index + 1);
+        } else {
+            seasonPlayback.completed();
+            continueAtSeasonEnd();
+        }
     }
 
     /**
@@ -1152,27 +1205,35 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         public void run() {
             if (player != null && prepared) {
                 try {
+                    boolean playing = player.isPlaying();
                     int pos = completedPosition >= 0 ? completedPosition : player.getCurrentPosition();
                     int dur = player.getDuration();
-                    playbackEnd.sample(pos, dur, android.os.SystemClock.elapsedRealtime(),
-                            SPEEDS[speedIndex], player.isPlaying());
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    playbackEnd.sample(pos, dur, now, SPEEDS[speedIndex], playing);
                     playbackPositionProbe = pos;
                     playbackDurationProbe = dur;
-                    if (armAfterSeekAdvance && !userPaused && player.isPlaying()
-                            && pos > seekSettledPosition + 100) {
+                    if (armAfterSeekAdvance && !userPaused && playing
+                            && (pos > seekSettledPosition + 100
+                            || (dur > 0 && pos >= Math.max(0, dur - 1500)))) {
                         armAfterSeekAdvance = false;
                         seasonPlayback.armCompletion();
+                    }
+                    if (completedPosition < 0 && !userPaused && !seeking && playbackWanted
+                            && seasonPlayback.completionArmed()
+                            && playbackEnd.stalledAtEnd(pos, dur, now, playing)) {
+                        Log.i(TAG, "检测到集尾停播，触发兜底连播 pos=" + pos + " dur=" + dur);
+                        handleNaturalCompletion(player, loadGeneration);
+                        return;
                     }
                     if (dur > 0) {
                         bar.setProgress((int) (pos * 1000L / dur));
                         timeView.setText(String.format(Locale.US, "%s / %s  %s×",
                                 fmt(pos), fmt(dur), trimSpeed()));
                     }
-                    long now = android.os.SystemClock.elapsedRealtime();
                     if (now - lastSessionUpdateMs >= 1000) refreshKeepScreenOn();
                 } catch (Throwable ignored) {
                 }
-                ui.postDelayed(this, 1000);
+                ui.postDelayed(this, 500);
             }
         }
     };
@@ -1183,11 +1244,24 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
                     || player == null || !samePlaybackAccount()) return;
             try {
                 if (!player.isPlaying()) return;
-                if (player.getCurrentPosition() > seekSettledPosition + 100) {
+                int pos = player.getCurrentPosition();
+                int dur = player.getDuration();
+                if (pos > seekSettledPosition + 100 || (dur > 0 && pos >= Math.max(0, dur - 1500))) {
                     armAfterSeekAdvance = false;
                     seasonPlayback.armCompletion();
                 } else ui.postDelayed(this, 100);
             } catch (IllegalStateException ignored) { }
+        }
+    };
+
+    private final Runnable seekWatchdog = new Runnable() {
+        @Override public void run() {
+            if (!seeking || !foreground || !prepared || player == null || !samePlaybackAccount()) return;
+            seeking = false;
+            if (!userPaused && playerPlayingSafely()) {
+                seasonPlayback.armCompletion();
+            }
+            checkSeasonTail();
         }
     };
 
@@ -1245,10 +1319,12 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private void cancelSeasonWork() {
         seasonPlayback.cancel();
         playbackEnd.reset();
+        pendingAutoAdvance = false;
         if (seasonPreparation != null) { seasonPreparation.cancel(); seasonPreparation = null; }
         seeking = false;
         armAfterSeekAdvance = false;
         ui.removeCallbacks(armSeekCompletion);
+        ui.removeCallbacks(seekWatchdog);
         overviewBusy = false;
         showSeasonsWhenReady = false;
         nextPreparing = false;
@@ -1503,6 +1579,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (episodePicker != null) { episodePicker.dismiss(); episodePicker = null; }
         if (seasonPicker != null) { seasonPicker.dismiss(); seasonPicker = null; }
         closeQuickSettings();
+        pendingAutoAdvance = false;
         releasePlayer();
         seriesId = target.season.series.seriesId;
         seriesTitle = target.season.series.title;
@@ -1583,8 +1660,10 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private void releasePlayer() {
         prepared = false;
         preparingPlayer = false;
+        pendingAutoAdvance = false;
         pendingFile = null;
         ui.removeCallbacks(ticker);
+        ui.removeCallbacks(seekWatchdog);
         MediaPlayer previous = player;
         player = null;
         if (previous != null) {
@@ -1593,7 +1672,8 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             previous.setOnErrorListener(null);
             previous.setOnVideoSizeChangedListener(null);
             previous.setOnSeekCompleteListener(null);
-            previous.release();
+            try { previous.reset(); } catch (Throwable ignored) { }
+            try { previous.release(); } catch (Throwable ignored) { }
         }
     }
 
@@ -1786,7 +1866,11 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             // Disabling continuation must still allow the current episode's natural end UI.
             try { if (prepared && player != null && player.isPlaying() && !userPaused && !seeking)
                 seasonPlayback.armCompletion(); } catch (IllegalStateException ignored) { }
-        } else checkSeasonTail();
+        } else {
+            try { if (prepared && player != null && player.isPlaying() && !userPaused && !seeking)
+                seasonPlayback.armCompletion(); } catch (IllegalStateException ignored) { }
+            checkSeasonTail();
+        }
         setStatus(autoplay ? "自动连播已开启" : "自动连播已关闭");
         updateQuickLabels();
         refreshKeepScreenOn();
@@ -1992,6 +2076,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             return;
         }
         try {
+            pendingAutoAdvance = false;
             cancelSeasonWork();
             if (player.isPlaying()) {
                 playbackWanted = false;
@@ -2026,6 +2111,8 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             cancelSeasonWork();
             seeking = true;
             armAfterSeekAdvance = false;
+            ui.removeCallbacks(seekWatchdog);
+            ui.postDelayed(seekWatchdog, 1500);
             int pos = completedPosition >= 0 ? completedPosition : player.getCurrentPosition();
             completedPosition = -1;
             int dur = player.getDuration();
@@ -2127,6 +2214,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     protected void onPause() {
         closeQuickSettings();
         foreground=false;
+        pendingAutoAdvance = false;
         cancelEpisodePreparation();
         cancelNextEpisode();
         cancelSeasonWork();
@@ -2142,6 +2230,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         ui.removeCallbacks(saveTick);
         ui.removeCallbacks(ticker);
         ui.removeCallbacks(hideOverlay);
+        ui.removeCallbacks(seekWatchdog);
         if (player != null && prepared) {
             try {
                 player.pause();
