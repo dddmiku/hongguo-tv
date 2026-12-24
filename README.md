@@ -1,19 +1,23 @@
 # 红果客厅 TV
 
-给 Android TV 和电视盒子的短剧播放器。墨蓝与暖金界面，支持遥控器和触屏操作，可以挑剧、选集、切季、查看历史与追剧。
+专为 Android TV、电视盒子与智能投影打造的客厅大屏短剧播放器。采用 10-foot 客厅暗场影院界面，支持遥控器方向键流畅导航与触屏单次点击，提供精选发现、探索片库、官方榜单、实时搜索、多季连播与账号同步。
 
 **[下载 TV 安装包](https://github.com/dddmiku/hongguo-tv/releases/latest)** · [遥控器操作](#遥控器操作) · [问题反馈](https://github.com/dddmiku/hongguo-tv/issues) · [电脑版](https://github.com/dddmiku/hongguo-desktop)
 
 ## 界面预览
 
-精选首页以紧凑主推开场，同时展示更多热播与上新；也可以用遥控器进入片库，按体裁、题材和排序筛选。搜索结果、剧集详情和播放器选集采用适合大屏的紧凑网格。
+全新客厅大屏布局为远距离观看与遥控器操作重新排布信息层级：精选首页顶部配备**随焦点实时联动的大屏主舞台**，遥控器移至下方 6 张大海报横廊时自动展示完整剧名、热度、题材与简介，聚焦卡片自动居中滚入视野，2 行大字剧名在 3 米外同样一目了然。
 
-[![红果客厅 TV 精选首页](docs/screenshots/home.png)](docs/screenshots/home.png)
+[![红果客厅 TV 精选首页与动态焦点舞台](docs/screenshots/home.png)](docs/screenshots/home.png)
 
 <table>
   <tr>
-    <td width="50%" align="center"><a href="docs/screenshots/playback.webp"><img src="docs/screenshots/playback.webp" alt="TV 播放页与遥控器操作提示" width="450"></a><br><strong>大屏播放，遥控器掌控</strong><br>暂停、快进退、画质与选集</td>
-    <td width="50%" align="center"><a href="docs/screenshots/details.webp"><img src="docs/screenshots/details.webp" alt="剧集海报、剧情简介和选集入口" width="450"></a><br><strong>先看简介，再挑一集</strong><br>剧集详情、直接播放与追剧</td>
+    <td width="50%" align="center"><a href="docs/screenshots/playback.webp"><img src="docs/screenshots/playback.webp" alt="TV 播放页与底部快捷设置" width="450"></a><br><strong>沉浸播放，遥控器掌控</strong><br>底部暗场渐变控制栏与不暂停快捷设置</td>
+    <td width="50%" align="center"><a href="docs/screenshots/details.webp"><img src="docs/screenshots/details.webp" alt="宽屏剧集详情、统计指标与选集网格" width="450"></a><br><strong>宽屏详情，首屏直达选集</strong><br>真实评分热度、全部季与 13 列选集一屏呈现</td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><a href="docs/screenshots/browse.webp"><img src="docs/screenshots/browse.webp" alt="5 列大海报探索片库与双行筛选" width="450"></a><br><strong>5 列大海报片库</strong><br>体裁、排序与题材筛选，海报与片名清晰舒展</td>
+    <td width="50%" align="center"><a href="docs/screenshots/rankings.webp"><img src="docs/screenshots/rankings.webp" alt="3 列官方榜单与金银铜名次徽章" width="450"></a><br><strong>官方榜单，完整指标</strong><br>金银铜名次徽章、季数与点赞收藏一目了然</td>
   </tr>
 </table>
 
@@ -21,14 +25,13 @@
 
 ## 功能
 
-- 墨蓝与暖金的大屏界面，提供精选、片库、排行、追剧、历史和搜索入口。
-- 精选与片库支持刷新、分页和筛选；片库体裁、排序与刷新工具集中展示，网格随窗口宽度调整列数。
-- 搜索使用紧凑多列结果，支持遥控器跨行焦点、输入框编辑、空结果改词和失败重试。
-- 剧集详情展示简介、全部季和真实总集数；可切换季、直接选集、追剧或继续观看，加载失败时可重试。
-- 播放器支持暂停、快进、快退、选集、全部季、清晰度、倍速、画面比例和自动连播。快捷设置从画面底部展开，不暂停当前画面。
-- 下一集支持提前准备和自动切换；返回或应用恢复后可继续当前季、集数、位置和设置。
-- 支持手机扫码登录和验证码登录；扫码成功后同步账号、历史与追剧数据。
-- 观看历史按账号隔离并保存在本机 SQLite，支持按时间分组、搜索、筛选和分页，不按固定条数删除。未登录或断网时保留本地记录，联网后按账号同步。
+- **客厅大屏影院界面**：暗场渐变底色与 48dp 全站电视防裁边安全边距，高对比度暖金焦点框配合层级浮起与自动居中滚动，远距离遥控操作定位清晰。
+- **动态焦点舞台与大海报横廊**：精选首页展示 6 卡宽幅大海报横廊与 2 行完整剧名，遥控器移动焦点时顶部主舞台同步预览完整标题、集数、题材、真实热度与简介；有观看记录时展示带封面缩略图与进度条的「继续观看」卡片。
+- **探索片库与官方榜单**：片库采用双行大屏筛选栏与 5 列大海报网格，支持短剧、漫剧、AI 短剧与题材/排序筛选；排行榜直连全部官方榜单，以 3 列大屏宽卡展示金银铜名次徽章、真实热度、推荐、点赞、收藏、评分与更新季数。
+- **宽屏剧集详情**：将海报、简介、播放/追剧主操作、四格数据统计、全部季切换与 13 列选集网格集中排布在首屏，基本信息与演职员资料收纳于下方，减少遥控器翻页。
+- **大屏搜索与观看徽标**：独立大屏搜索页提供统一遥控器按钮、3 列结果网格与跨行焦点导航；全站卡片与详情支持多季进度「看到第 N 季」、「已看完」及底部进度条，并兼容 HEIC 封面解码与本地磁盘缓存。
+- **沉浸播放与多季连播**：支持暂停、快进退、清晰度、倍速、画面比例、选集、全部季与自动连播，底部快捷设置不中断画面；支持下一集预取、季末连续续播以及播放期间的系统常亮与媒体会话保活。
+- **账号与本机数据**：支持手机扫码登录与验证码登录；观看历史按账号隔离保存在本机 SQLite，支持日期分组、搜索和分页，未登录或断网时仍可完整查看，联网后自动按账号同步。
 
 ## 安装与更新
 

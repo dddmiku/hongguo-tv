@@ -305,12 +305,13 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         overlay = new LinearLayout(this);
         overlay.setOrientation(LinearLayout.VERTICAL);
         // 半透明底只挂在 overlay 上，跟着 alpha 动画一起淡出。
-        // 这样文字在亮画面上可读，而控制栏隐藏后画面完全不被遮挡。
-        GradientDrawable ovBg = new GradientDrawable();
-        ovBg.setColor(0xD00D1523);
+        // 顶部透明到底部深海蓝暗场渐变，与画面自然融合且隐藏后画面无任何遮挡。
+        GradientDrawable ovBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x000A111D, 0xCC0A111D, 0xF20A111D});
         overlay.setBackground(ovBg);
         // 安全边距：电视 overscan 会裁边，信息必须留在 5%（约 48dp）以内。
-        overlay.setPadding(dp(48), dp(20), dp(48), dp(28));
+        overlay.setPadding(dp(48), dp(28), dp(48), dp(28));
         FrameLayout.LayoutParams ovlp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -318,8 +319,10 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         bottomBar.addView(overlay, ovlp);
 
         titleView = new TextView(this);
-        titleView.setTextColor(Color.WHITE);
-        titleView.setTextSize(22);
+        titleView.setTextColor(TvUi.TEXT);
+        titleView.setTextSize(24);
+        titleView.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        titleView.setIncludeFontPadding(false);
         titleView.setMaxLines(1);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         overlay.addView(titleView);
@@ -328,16 +331,17 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         LinearLayout infoRow = new LinearLayout(this);
         infoRow.setOrientation(LinearLayout.HORIZONTAL);
         infoRow.setGravity(Gravity.CENTER_VERTICAL);
-        infoRow.setPadding(0, dp(8), 0, dp(8));
+        infoRow.setPadding(0, dp(10), 0, dp(10));
 
         status = new TextView(this);
-        status.setTextColor(0xFFCCCCCC);
+        status.setTextColor(TvUi.DIM);
         status.setTextSize(14);
         infoRow.addView(status);
 
         timeView = new TextView(this);
-        timeView.setTextColor(0xFFAAAAAA);
+        timeView.setTextColor(0xFFD2DCEB);
         timeView.setTextSize(14);
+        timeView.setFontFeatureSettings("tnum");
         timeView.setPadding(dp(16), 0, 0, 0);
         infoRow.addView(timeView);
 
@@ -348,15 +352,13 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         // 的 onKeyDown 统一处理，如果它变成 focusable，按确定会先落到
         // 它身上触发切换清晰度（实测踩过：按确定想暂停，结果换了档）。
         qualityView = new TextView(this);
-        qualityView.setTextColor(Color.WHITE);
+        qualityView.setTextColor(TvUi.TEXT);
         qualityView.setTextSize(13);
-        qualityView.setPadding(dp(10), dp(4), dp(10), dp(4));
+        qualityView.setIncludeFontPadding(false);
+        qualityView.setPadding(dp(12), dp(5), dp(12), dp(5));
         qualityView.setFocusable(false);
         qualityView.setFocusableInTouchMode(false);
-        GradientDrawable qbg = new GradientDrawable();
-        qbg.setCornerRadius(dp(10));
-        qbg.setColor(0xDD263750);
-        qualityView.setBackground(qbg);
+        qualityView.setBackground(TvFocus.round(this, 999, TvUi.SURFACE, TvUi.STROKE, 1));
         // 点击当前画质直接显示全部档位；遥控器上键进入同一快捷条。
         qualityView.setOnClickListener(v -> { showPlaybackMenu(); showQuickOptions("quality"); });
         LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(
@@ -380,15 +382,13 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         // 和 qualityView 一样不能 focusable —— 播放页所有按键由 onKeyDown
         // 统一处理，可聚焦的子 View 会先吃掉确定键。
         favView = new TextView(this);
-        favView.setTextColor(Color.WHITE);
+        favView.setTextColor(TvUi.TEXT);
         favView.setTextSize(13);
-        favView.setPadding(dp(10), dp(4), dp(10), dp(4));
+        favView.setIncludeFontPadding(false);
+        favView.setPadding(dp(12), dp(5), dp(12), dp(5));
         favView.setFocusable(false);
         favView.setFocusableInTouchMode(false);
-        GradientDrawable fbg = new GradientDrawable();
-        fbg.setCornerRadius(dp(10));
-        fbg.setColor(0xDD263750);
-        favView.setBackground(fbg);
+        favView.setBackground(TvFocus.round(this, 999, TvUi.SURFACE, TvUi.STROKE, 1));
         favView.setOnClickListener(v -> toggleFavorite());
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -402,8 +402,10 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(TvUi.ACCENT));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x4DFFFFFF));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 4);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
+        blp.topMargin = dp(2);
         overlay.addView(bar, blp);
         TextView hint=TvUi.text(this,"确定  暂停/继续    左右  快进退    上/菜单  快捷设置    下  选集",13,TvUi.DIM);
         hint.setPadding(0,dp(12),0,0);overlay.addView(hint);
@@ -429,8 +431,14 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private void buildQuickSettings(FrameLayout root) {
         quickSettings = TvUi.column(this);
         quickSettings.setTag("player-quick-settings");
-        quickSettings.setPadding(dp(48), dp(10), dp(48), dp(24));
-        quickSettings.setBackgroundColor(0xE60D1523);
+        quickSettings.setPadding(dp(48), dp(12), dp(48), dp(24));
+        GradientDrawable qsBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xF00D1729, 0xFA09101D});
+        float qsRadius = dp(16);
+        qsBg.setCornerRadii(new float[]{qsRadius, qsRadius, qsRadius, qsRadius, 0, 0, 0, 0});
+        qsBg.setStroke(dp(1), 0x44ECC98E);
+        quickSettings.setBackground(qsBg);
         quickSettings.setVisibility(View.GONE);
         quickCategories = TvUi.row(this);
         quickCategories.setTag("player-quick-categories");
@@ -723,14 +731,13 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private TextView overlayAction(String label, Runnable action) {
         TextView view = new TextView(this);
         view.setText(label);
-        view.setTextColor(Color.WHITE);
+        view.setTextColor(TvUi.TEXT);
         view.setTextSize(13);
-        view.setPadding(dp(10), dp(4), dp(10), dp(4));
+        view.setIncludeFontPadding(false);
+        view.setPadding(dp(12), dp(5), dp(12), dp(5));
         view.setFocusable(false);
-        GradientDrawable background = new GradientDrawable();
-        background.setCornerRadius(dp(10));
-        background.setColor(0xDD263750);
-        view.setBackground(background);
+        view.setFocusableInTouchMode(false);
+        view.setBackground(TvFocus.round(this, 999, TvUi.SURFACE, TvUi.STROKE, 1));
         view.setOnClickListener(v -> action.run());
         return view;
     }
@@ -1782,11 +1789,10 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         }
         favView.setText(favoriteBusy?"确认中…":!favoriteKnown?"重试追剧状态":favorited?"已追剧":"追剧");
         favView.setEnabled(!favoriteBusy);
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(4));
-        // 已收藏用品牌红，未收藏用中性灰 —— 一眼能看出状态
-        g.setColor(favorited ? 0xCC735B35 : 0xDD263750);
-        favView.setBackground(g);
+        favView.setTextColor(favorited ? TvUi.ACCENT_BRIGHT : TvUi.TEXT);
+        favView.setBackground(TvFocus.round(this, 999,
+                favorited ? 0xCC3A2D18 : TvUi.SURFACE,
+                favorited ? TvUi.ACCENT : TvUi.STROKE, 1));
         updateQuickLabels();
     }
 
@@ -1963,7 +1969,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
 
         LinearLayout panel = TvUi.column(this);
         panel.setTag(panelTag);
-        panel.setPadding(dp(16), dp(4), dp(16), dp(4));
+        panel.setPadding(dp(16), dp(8), dp(16), dp(8));
         ScrollView scroll = new ScrollView(this);
         scroll.setTag(scrollTag);
         scroll.setFocusable(false);
@@ -1985,6 +1991,17 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             PickerCell cell = cells.get(i);
             if (i % columns == 0) rows.add(new ArrayList<>());
             TextView button = TvUi.tab(this, cell.label, cell.selected, cell.action);
+            android.graphics.drawable.StateListDrawable cellBg = new android.graphics.drawable.StateListDrawable();
+            cellBg.addState(new int[]{android.R.attr.state_focused},
+                    TvFocus.round(this, 10, 0xFF2B3E5A, TvUi.ACCENT_BRIGHT, 2));
+            cellBg.addState(new int[]{android.R.attr.state_pressed},
+                    TvFocus.round(this, 10, 0xFF2B3E5A, TvUi.ACCENT_BRIGHT, 2));
+            cellBg.addState(new int[]{android.R.attr.state_selected},
+                    TvFocus.round(this, 10, 0xFF203048, TvUi.ACCENT, 1));
+            cellBg.addState(new int[]{},
+                    TvFocus.round(this, 10, TvUi.SURFACE, TvUi.STROKE, 1));
+            button.setBackground(cellBg);
+            if (!cell.selected) button.setTextColor(TvUi.TEXT);
             button.setTag(cell.tag);
             button.setContentDescription(cell.description);
             button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, textSizeSp);

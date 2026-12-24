@@ -2,6 +2,9 @@ package cn.hongguo.tv.ui;
 
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -57,13 +60,24 @@ final class SeriesDialog {
     private SeriesDialog(TvActivity a,Api.Series s,LibraryRepository l){activity=a;series=s;library=l;intro=s.intro;api=new Api(a);seasons=new SeasonRepository(api);}
     private void show(SeriesEpisodes available){
         missingResume = available != null;
-        LinearLayout page=TvUi.column(activity);page.setBackground(TvFocus.round(activity,20,TvUi.BG,0xFF3D4D64,1));page.setPadding(dp(20),dp(8),dp(20),dp(8));
-        LinearLayout top=TvUi.row(activity);top.addView(TvUi.heading(activity,"故事详情",20),new LinearLayout.LayoutParams(-2,-2));
-        status=TvUi.text(activity,"正在加载剧集…",13,TvUi.DIM);status.setMaxLines(2);status.setEllipsize(android.text.TextUtils.TruncateAt.END);status.setPadding(dp(14),0,dp(10),0);top.addView(status,new LinearLayout.LayoutParams(0,-2,1));
-        TextView close=TvUi.button(activity,"关闭",false,()->dialog.dismiss());close.setTextSize(14);close.setPadding(dp(12),0,dp(12),0);close.setMinHeight(dp(34));top.addView(close,new LinearLayout.LayoutParams(dp(76),dp(34)));page.addView(top);
-        ScrollView scroll=new ScrollView(activity);scroll.setFocusable(false);scroll.setVerticalScrollBarEnabled(false);body=TvUi.column(activity);scroll.addView(body);page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout page=TvUi.column(activity);
+        GradientDrawable sheetBg=TvUi.screenBackdrop();sheetBg.setCornerRadius(dp(20));sheetBg.setStroke(dp(1),0x55ECC98E);
+        page.setBackground(sheetBg);page.setPadding(dp(24),dp(14),dp(24),dp(14));
+        LinearLayout top=TvUi.row(activity);top.setPadding(0,0,0,dp(8));
+        View bar=new View(activity);bar.setBackground(TvFocus.round(activity,2,TvUi.ACCENT,0,0));
+        LinearLayout.LayoutParams barParams=new LinearLayout.LayoutParams(dp(4),dp(18));barParams.setMargins(0,0,dp(10),0);
+        top.addView(bar,barParams);
+        top.addView(TvUi.heading(activity,"故事详情",22),new LinearLayout.LayoutParams(-2,-2));
+        status=TvUi.text(activity,"正在加载剧集…",13,TvUi.DIM);status.setMaxLines(1);status.setEllipsize(TextUtils.TruncateAt.END);status.setPadding(dp(14),0,dp(12),0);top.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+        TextView close=TvUi.button(activity,"关闭",false,()->dialog.dismiss());close.setTextSize(14);close.setPadding(dp(14),0,dp(14),0);close.setMinHeight(dp(36));top.addView(close,new LinearLayout.LayoutParams(dp(80),dp(36)));page.addView(top);
+        ScrollView scroll=new ScrollView(activity);scroll.setFocusable(false);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);
+        body=TvUi.column(activity);body.setClipChildren(false);body.setClipToPadding(false);body.setPadding(0,0,0,dp(6));scroll.addView(body);page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         dialog=new AlertDialog.Builder(activity).create();dialog.setView(page,0,0,0,0);dialog.setOnDismissListener(d->{dismissed=true;generation++;library.unobserve(updated);loader.shutdownNow();supplementLoader.shutdownNow();});dialog.show();
-        if(dialog.getWindow()!=null){dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);dialog.getWindow().setLayout(dp(800),Math.min(dp(480),(int)(activity.getResources().getDisplayMetrics().heightPixels*.9f)));}
+        if(dialog.getWindow()!=null){
+            DisplayMetrics dm=activity.getResources().getDisplayMetrics();
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            dialog.getWindow().setLayout(Math.min(dp(868),(int)(dm.widthPixels*0.94f)),Math.min(dp(496),(int)(dm.heightPixels*0.92f)));
+        }
         library.observe(updated);render();
         loadCurrent(available);
     }
@@ -153,27 +167,49 @@ final class SeriesDialog {
     }
     private void render(){
         if(dismissed||body==null)return;View old=dialog.getCurrentFocus();Object tag=old==null?null:old.getTag();body.removeAllViews();
-        LinearLayout hero=TvUi.row(activity);View cover=TvUi.poster(activity,series.cover,68,90);cover.setTag("detail-cover");hero.addView(cover);LinearLayout copy=TvUi.column(activity);copy.setPadding(dp(14),0,0,0);
-        TextView title=TvUi.heading(activity,series.title,20);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(title);TextView meta=TvUi.text(activity,(series.episodeCount>0?"全 "+series.episodeCount+" 集":"剧集信息")+(!series.category.isEmpty()?"  ·  "+series.category:""),13,TvUi.ACCENT);meta.setPadding(0,dp(3),0,dp(3));copy.addView(meta);
-        TextView plot=TvUi.text(activity,intro.isEmpty()?"从第一集开始，看看这个故事。":intro,13,TvUi.DIM);plot.setMaxLines(2);plot.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(plot);hero.addView(copy,new LinearLayout.LayoutParams(0,-2,1));body.addView(hero);
+        LinearLayout hero=TvUi.row(activity);hero.setGravity(Gravity.TOP);
+        View cover=TvUi.poster(activity,series.cover,74,98);cover.setTag("detail-cover");
+        LinearLayout.LayoutParams coverParams=new LinearLayout.LayoutParams(dp(74),dp(98));coverParams.setMargins(0,dp(2),0,0);
+        hero.addView(cover,coverParams);
+        LinearLayout copy=TvUi.column(activity);copy.setPadding(dp(16),0,0,0);
+        TextView title=TvUi.heading(activity,series.title,22);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);copy.addView(title);
+        LinearLayout metaRow=TvUi.row(activity);metaRow.setPadding(0,dp(5),0,dp(4));
+        String epLabel=series.episodeCount>0?"全 "+series.episodeCount+" 集":"剧集信息";
+        TextView epPill=TvUi.pill(activity,epLabel,TvUi.ACCENT,TvUi.ACCENT_SOFT,0x55ECC98E);
+        metaRow.addView(epPill);
+        if(!series.category.isEmpty()){
+            TextView catPill=TvUi.pill(activity,series.category,TvUi.TEXT,TvUi.SURFACE,TvUi.STROKE);
+            TvUi.margins(catPill,activity,8,0,0,0);
+            metaRow.addView(catPill);
+        }
         WatchBadge badge=library.store().watchBadges(library.owner(),java.util.Collections.singletonList(series)).get(series.seriesId);
         String watchSummary=WatchBadges.summary(badge);
-        if(!watchSummary.isEmpty()){TextView watch=TvUi.text(activity,watchSummary,12,TvUi.ACCENT);watch.setTag("detail-watch");watch.setPadding(0,dp(4),0,0);body.addView(watch);}
-        renderMetrics();
-        renderTags();
-        renderCredits();
-        List<List<View>> focus=new ArrayList<>();LinearLayout actions=TvUi.row(activity);actions.setPadding(0,dp(8),0,dp(6));actions.setTag("detail-actions");List<View> buttons=new ArrayList<>();WatchRecord record=library.store().find(library.owner(),series.seriesId);
+        if(!watchSummary.isEmpty()){
+            TextView watch=TvUi.pill(activity,watchSummary,TvUi.ACCENT_BRIGHT,0x33ECC98E,0x66ECC98E);
+            watch.setTag("detail-watch");
+            TvUi.margins(watch,activity,8,0,0,0);
+            metaRow.addView(watch);
+        }
+        copy.addView(metaRow);
+        TextView plot=TvUi.text(activity,intro.isEmpty()?"从第一集开始，看看这个故事。":intro,12,TvUi.DIM);plot.setMaxLines(2);plot.setEllipsize(TextUtils.TruncateAt.END);plot.setLineSpacing(dp(2),1f);copy.addView(plot);
+        List<List<View>> focus=new ArrayList<>();
+        LinearLayout actions=TvUi.row(activity);actions.setPadding(0,dp(8),0,0);actions.setTag("detail-actions");List<View> buttons=new ArrayList<>();WatchRecord record=library.store().find(library.owner(),series.seriesId);
         boolean showResume = record != null && !missingResume;
-        if(showResume){TextView resume=TvUi.button(activity,"继续第 "+record.episode+" 集 · "+TvUi.time(record.position),true,()->play(record.episode,record.position));resume.setTag("detail-resume");resume.setEnabled(episodes.length()>0);actions.addView(resume);buttons.add(resume);}
+        if(showResume){TextView resume=TvUi.button(activity,"继续第 "+record.episode+" 集 · "+TvUi.time(record.position),true,()->play(record.episode,record.position));resume.setTag("detail-resume");resume.setMinHeight(dp(38));resume.setTextSize(14);resume.setEnabled(episodes.length()>0);actions.addView(resume,new LinearLayout.LayoutParams(-2,dp(38)));buttons.add(resume);}
         JSONObject firstEpisode = episodes.optJSONObject(0);
         if (!missingResume) {
             int firstNumber = firstEpisode == null ? 1 : firstEpisode.optInt("num", 1);
             String firstLabel = record == null ? "立即播放" : firstNumber == 1 ? "从第一集看" : "从第 " + firstNumber + " 集看";
-            TextView first=TvUi.button(activity,firstLabel,record==null,()->play(firstNumber,0));first.setTag("detail-first");first.setEnabled(firstEpisode!=null);TvUi.margins(first,activity,showResume?12:0,0,12,0);actions.addView(first);buttons.add(first);
+            TextView first=TvUi.button(activity,firstLabel,record==null,()->play(firstNumber,0));first.setTag("detail-first");first.setMinHeight(dp(38));first.setTextSize(14);first.setEnabled(firstEpisode!=null);
+            LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-2,dp(38));fp.setMargins(showResume?dp(10):0,0,dp(10),0);
+            actions.addView(first,fp);buttons.add(first);
         }
-        TextView favorite=TvUi.button(activity,!favoriteKnown?"确认追剧状态":saved?"已追剧":"加入追剧",false,()->favorite(!saved));favorite.setTag("detail-favorite");favorite.setEnabled(!favoriteBusy);actions.addView(favorite);buttons.add(favorite);body.addView(actions);focus.add(buttons);
+        TextView favorite=TvUi.button(activity,!favoriteKnown?"确认追剧状态":saved?"已追剧":"加入追剧",false,()->favorite(!saved));favorite.setTag("detail-favorite");favorite.setMinHeight(dp(38));favorite.setTextSize(14);favorite.setEnabled(!favoriteBusy);actions.addView(favorite,new LinearLayout.LayoutParams(-2,dp(38)));buttons.add(favorite);
+        copy.addView(actions);focus.add(buttons);
+        hero.addView(copy,new LinearLayout.LayoutParams(0,-2,1));body.addView(hero);
+        renderMetrics();
         if(episodeFailed){
-            LinearLayout retryRow=TvUi.row(activity);retryRow.setTag("detail-episodes-retry-row");retryRow.setPadding(0,0,0,dp(6));
+            LinearLayout retryRow=TvUi.row(activity);retryRow.setTag("detail-episodes-retry-row");retryRow.setPadding(0,dp(6),0,dp(4));
             TextView retry=TvUi.button(activity,"重试剧集",true,()->{loadCurrent(null);render();});
             retry.setTag("detail-episodes-retry");
             retryRow.addView(retry,new LinearLayout.LayoutParams(-2,dp(36)));
@@ -181,9 +217,10 @@ final class SeriesDialog {
             focus.add(java.util.Collections.singletonList(retry));
         }
         renderSeasons(focus);
-        TextView heading=TvUi.heading(activity,"选集"+(episodes.length()>0?" · "+episodes.length()+" 集":""),16);heading.setPadding(0,0,0,dp(4));heading.setTag("detail-episodes-heading");body.addView(heading);
+        TextView heading=TvUi.heading(activity,"选集"+(episodes.length()>0?" · "+episodes.length()+" 集":""),16);heading.setPadding(0,dp(8),0,dp(5));heading.setTag("detail-episodes-heading");body.addView(heading);
         final int columns=13;
-        for(int from=0;from<episodes.length();from+=columns){LinearLayout row=TvUi.row(activity);row.setTag("detail-episode-row:"+(from/columns));List<View> cells=new ArrayList<>();for(int i=0;i<columns;i++){JSONObject episode=episodes.optJSONObject(from+i);if(episode==null)break;int number=episode.optInt("num",from+i+1);TextView button=TvUi.tab(activity,String.format(java.util.Locale.US,"%02d",number),record!=null&&record.episode==number,()->play(number,0));button.setTextSize(14);button.setPadding(0,0,0,0);button.setMinHeight(dp(34));button.setTag("detail-ep:"+number);button.setContentDescription("播放第 "+number+" 集");LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(40),1);p.setMargins(0,0,dp(6),dp(4));row.addView(button,p);cells.add(button);}for(int i=cells.size();i<columns;i++)row.addView(new View(activity),new LinearLayout.LayoutParams(0,1,1));body.addView(row);focus.add(cells);}
+        for(int from=0;from<episodes.length();from+=columns){LinearLayout row=TvUi.row(activity);row.setTag("detail-episode-row:"+(from/columns));List<View> cells=new ArrayList<>();for(int i=0;i<columns;i++){JSONObject episode=episodes.optJSONObject(from+i);if(episode==null)break;int number=episode.optInt("num",from+i+1);TextView button=TvUi.tab(activity,String.format(java.util.Locale.US,"%02d",number),record!=null&&record.episode==number,()->play(number,0));button.setTextSize(14);button.setPadding(0,0,0,0);button.setMinHeight(dp(34));button.setTag("detail-ep:"+number);button.setContentDescription("播放第 "+number+" 集");LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(40),1);p.setMargins(0,0,i==columns-1?0:dp(6),dp(5));row.addView(button,p);cells.add(button);}for(int i=cells.size();i<columns;i++){LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(0,1,1);sp.setMargins(0,0,i==columns-1?0:dp(6),0);row.addView(new View(activity),sp);}body.addView(row);focus.add(cells);}
+        renderDossier();
         TvFocus.linkRows(focus);
         View restored = tag == null ? null : body.findViewWithTag(tag);
         if (restored != null) restored.requestFocus();
@@ -212,32 +249,53 @@ final class SeriesDialog {
         if(!series.expectText.isEmpty()) metrics.add(new String[]{series.expectText,"期待"});
         if(!series.reserveText.isEmpty()) metrics.add(new String[]{series.reserveText,"预约"});
         if(metrics.isEmpty())return;
-        LinearLayout row=TvUi.row(activity);row.setTag("detail-metrics");row.setPadding(0,dp(12),0,dp(6));
-        for(String[] metric:metrics){
-            LinearLayout cell=TvUi.column(activity);cell.setPadding(0,0,dp(14),0);
-            TextView value=TvUi.heading(activity,metric[0],17);value.setMaxLines(1);value.setEllipsize(android.text.TextUtils.TruncateAt.END);cell.addView(value);
-            TextView label=TvUi.text(activity,metric[1],11,TvUi.DIM);label.setPadding(0,dp(2),0,0);cell.addView(label);
-            row.addView(cell,new LinearLayout.LayoutParams(0,dp(48),1));
+        LinearLayout row=TvUi.row(activity);row.setTag("detail-metrics");row.setPadding(0,dp(8),0,dp(2));
+        for(int i=0;i<metrics.size();i++){
+            String[] metric=metrics.get(i);
+            LinearLayout cell=TvUi.column(activity);
+            cell.setBackground(TvFocus.round(activity,10,TvUi.SURFACE,TvUi.STROKE,1));
+            cell.setGravity(Gravity.CENTER_VERTICAL);
+            cell.setPadding(dp(12),dp(7),dp(12),dp(7));
+            TextView value=TvUi.heading(activity,metric[0],16);
+            if(i==0)value.setTextColor(TvUi.ACCENT);
+            value.setMaxLines(1);value.setEllipsize(TextUtils.TruncateAt.END);cell.addView(value);
+            TextView label=TvUi.text(activity,metric[1],11,TvUi.DIM);label.setSingleLine(true);label.setEllipsize(TextUtils.TruncateAt.END);label.setPadding(0,dp(2),0,0);cell.addView(label);
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1);
+            p.setMargins(0,0,i==metrics.size()-1?0:dp(8),0);
+            row.addView(cell,p);
         }
         body.addView(row);
     }
-    private void renderTags(){
+    private void renderDossier(){
+        boolean hasTags=!series.status.isEmpty()||!join(series.tags,3).isEmpty();
+        boolean hasCredits=!series.cast.isEmpty()||!series.producer.isEmpty()||!series.copyright.isEmpty();
+        if(!hasTags&&!hasCredits)return;
+        LinearLayout card=TvUi.column(activity);
+        card.setBackground(TvFocus.round(activity,14,TvUi.BG_ELEVATED,TvUi.STROKE,1));
+        card.setPadding(dp(16),dp(12),dp(16),dp(12));
+        if(hasTags)renderTags(card);
+        if(hasCredits)renderCredits(card);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        params.setMargins(0,dp(12),0,0);
+        body.addView(card,params);
+    }
+    private void renderTags(LinearLayout container){
         String status=series.status;
         String tags=join(series.tags,3);
         if(status.isEmpty()&&tags.isEmpty())return;
-        LinearLayout block=TvUi.column(activity);block.setTag("detail-info");block.setPadding(0,dp(8),0,dp(4));
+        LinearLayout block=TvUi.column(activity);block.setTag("detail-info");block.setPadding(0,0,0,dp(4));
         block.addView(TvUi.heading(activity,"基本信息",14));
         List<String> basic=new ArrayList<>();
         if(!status.isEmpty())basic.add(status);
         if(series.episodeCount>0)basic.add("全 "+series.episodeCount+" 集");
         if(!series.category.isEmpty()&&!tags.contains(series.category))basic.add(series.category);
-        if(!basic.isEmpty()){TextView line=TvUi.text(activity,join(basic,3),13,TvUi.DIM);line.setMaxLines(2);line.setEllipsize(android.text.TextUtils.TruncateAt.END);line.setPadding(0,dp(3),0,0);block.addView(line);}
+        if(!basic.isEmpty()){TextView line=TvUi.text(activity,join(basic,3),13,TvUi.DIM);line.setMaxLines(2);line.setEllipsize(TextUtils.TruncateAt.END);line.setPadding(0,dp(4),0,0);block.addView(line);}
         if(!tags.isEmpty()){
-            TextView line=TvUi.text(activity,tags,13,TvUi.ACCENT);line.setTag("detail-tags");line.setMaxLines(2);line.setEllipsize(android.text.TextUtils.TruncateAt.END);line.setPadding(0,dp(5),0,0);block.addView(line);
+            TextView line=TvUi.text(activity,tags,13,TvUi.ACCENT);line.setTag("detail-tags");line.setMaxLines(2);line.setEllipsize(TextUtils.TruncateAt.END);line.setPadding(0,dp(5),0,0);block.addView(line);
         }
-        body.addView(block);
+        container.addView(block);
     }
-    private void renderCredits(){
+    private void renderCredits(LinearLayout container){
         if(series.cast.isEmpty()&&series.producer.isEmpty()&&series.copyright.isEmpty())return;
         LinearLayout block=TvUi.column(activity);block.setTag("detail-credits");block.setPadding(0,dp(6),0,dp(2));
         if(!series.cast.isEmpty()){
@@ -261,13 +319,13 @@ final class SeriesDialog {
         }else if(!series.copyright.isEmpty()){
             TextView line=TvUi.text(activity,"版权方："+series.copyright,13,TvUi.DIM);line.setTag("detail-copyright");line.setMaxLines(2);line.setEllipsize(android.text.TextUtils.TruncateAt.END);line.setPadding(0,dp(3),0,0);block.addView(line);
         }
-        body.addView(block);
+        container.addView(block);
     }
     private static String join(List<String> values,int limit){StringBuilder builder=new StringBuilder();for(int i=0;i<values.size()&&i<limit;i++){String value=values.get(i);if(value==null||value.isEmpty())continue;if(builder.length()>0)builder.append(" · ");builder.append(value);}return builder.toString();}
     private void renderSeasons(List<List<View>> focus){
         if(!seasonsLoading&&seasonError.isEmpty()&&(overview==null||overview.complete&&"single".equals(overview.status)))return;
         String seasonLabel=overview!=null&&!overview.complete?"已找到 "+overview.items.size()+" 季":"全部季";
-        LinearLayout header=TvUi.row(activity);header.setTag("detail-seasons-header");header.setPadding(0,0,0,dp(4));
+        LinearLayout header=TvUi.row(activity);header.setTag("detail-seasons-header");header.setPadding(0,dp(8),0,dp(4));
         TextView label=TvUi.heading(activity,seasonLabel,16);label.setTag("detail-seasons-heading");header.addView(label);
         if(overview!=null&&!overview.complete&&seasonError.isEmpty()){
             TextView note=TvUi.text(activity,"其他季尚未确认，可刷新继续查找。",12,TvUi.DIM);note.setSingleLine(true);note.setEllipsize(android.text.TextUtils.TruncateAt.END);note.setPadding(dp(10),0,dp(8),0);header.addView(note,new LinearLayout.LayoutParams(0,-2,1));

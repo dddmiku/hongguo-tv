@@ -1,9 +1,12 @@
 package cn.hongguo.tv.ui;
 
 import android.os.Bundle;
+import android.graphics.Typeface;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -11,7 +14,6 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.GridLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -71,31 +73,45 @@ public class SearchActivity extends TvActivity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(TvUi.BG);
+        root.setBackground(TvUi.screenBackdrop());
         // 与首页一致的安全边距：电视 overscan 会裁掉边缘，
         // 交互元素必须留在 5%（约 48dp）以内。
-        root.setPadding(dp(48), dp(36), dp(48), dp(24));
+        root.setPadding(dp(48), dp(20), dp(48), dp(16));
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
 
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        LinearLayout titleBar = TvUi.row(this);
+        titleBar.setPadding(0, 0, 0, dp(10));
+        TextView heading = TvUi.heading(this, "搜索短剧", 22);
+        titleBar.addView(heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView tip = TvUi.text(this, "输入剧名 · 确认搜索 · 方向键选剧", 12, TvUi.FAINT);
+        tip.setSingleLine(true);
+        tip.setEllipsize(TextUtils.TruncateAt.END);
+        titleBar.addView(tip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(titleBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout bar = TvUi.row(this);
 
         Button back = new Button(this);
         back.setId(View.generateViewId());
-        back.setText("返回");
-        back.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        back.setAllCaps(false);
+        back.setText("‹ 返回");
+        TvUi.styleButton(back, this, false);
         back.setOnClickListener(v -> finish());
-        bar.addView(back);
+        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(dp(92), dp(46));
+        backLp.setMargins(0, 0, dp(12), 0);
+        bar.addView(back, backLp);
 
         input = new EditText(this);
         input.setId(View.generateViewId());
         input.setHint("搜索剧名");
-        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         input.setTextColor(TvUi.TEXT);
         input.setHintTextColor(TvUi.DIM);
-        input.setBackground(TvFocus.stateBg(this,12,TvUi.SURFACE,TvFocus.FOCUSED,0xFF324259,TvUi.ACCENT));
-        input.setPadding(dp(16),dp(8),dp(16),dp(8));
+        input.setGravity(Gravity.CENTER_VERTICAL);
+        input.setBackground(TvFocus.stateBg(this, 12, TvUi.SURFACE, TvFocus.FOCUSED, TvUi.STROKE, TvUi.ACCENT_BRIGHT));
+        input.setPadding(dp(16), dp(8), dp(16), dp(8));
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT);
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH
@@ -120,21 +136,30 @@ public class SearchActivity extends TvActivity {
             }
             return false;
         });
-        bar.addView(input, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(input, new LinearLayout.LayoutParams(0, dp(46), 1f));
 
         go = new Button(this);
         go.setId(View.generateViewId());
-        go.setFocusableInTouchMode(true);
-        go.setOnFocusChangeListener((v, focused) -> { if (!focused) focusRevision++; });
         go.setText("搜索");
-        go.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        go.setAllCaps(false);
+        TvUi.styleButton(go, this, true);
+        go.setOnFocusChangeListener((v, focused) -> { if (!focused) focusRevision++; });
         go.setOnClickListener(v -> doSearch(input.getText().toString().trim()));
-        TvFocus.enableSingleTapActivation(go);
-        bar.addView(go);
+        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(dp(96), dp(46));
+        goLp.setMargins(dp(12), 0, 0, 0);
+        bar.addView(go, goLp);
 
-        root.addView(bar);
+        back.setNextFocusLeftId(back.getId());
+        back.setNextFocusRightId(input.getId());
+        back.setNextFocusUpId(back.getId());
+        input.setNextFocusLeftId(back.getId());
+        input.setNextFocusRightId(go.getId());
+        input.setNextFocusUpId(input.getId());
+        go.setNextFocusLeftId(input.getId());
+        go.setNextFocusRightId(go.getId());
+        go.setNextFocusUpId(go.getId());
+
+        root.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
 
         status = new TextView(this);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -146,6 +171,8 @@ public class SearchActivity extends TvActivity {
         resultsScroll = new ScrollView(this);
         resultsScroll.setFocusable(false);
         resultsScroll.setVerticalScrollBarEnabled(false);
+        resultsScroll.setClipChildren(false);
+        resultsScroll.setClipToPadding(false);
         results = new GridLayout(this);
         results.setColumnCount(columns);
         results.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
@@ -270,38 +297,38 @@ public class SearchActivity extends TvActivity {
     /** Series-ranking style: compact horizontal posters, three works per TV row. */
     private View card(Api.Series s) {
         LinearLayout row = TvUi.row(this);
-        row.setPadding(dp(8), dp(8), dp(10), dp(8));
+        row.setPadding(dp(10), dp(8), dp(12), dp(8));
         row.setId(View.generateViewId());
         row.setTag(s);
         row.setContentDescription(s.title);
         row.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
-        TvFocus.applyCard(row, this, 10);
+        TvFocus.applyCard(row, this, 12);
 
         WatchBadge badge = badges.get(s.seriesId);
-        row.addView(WatchBadgeView.poster(this, s, 50, 68, badge),
-                new LinearLayout.LayoutParams(dp(50), dp(68)));
+        row.addView(WatchBadgeView.poster(this, s, 56, 76, badge),
+                new LinearLayout.LayoutParams(dp(56), dp(76)));
 
         LinearLayout text = new LinearLayout(this);
         text.setOrientation(LinearLayout.VERTICAL);
-        text.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        text.setPadding(dp(10), 0, 0, 0);
+        text.setGravity(Gravity.CENTER_VERTICAL);
+        text.setPadding(dp(12), 0, 0, 0);
 
         TextView t = TvUi.heading(this, s.title, 15);
         t.setMaxLines(2);
-        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setEllipsize(TextUtils.TruncateAt.END);
         text.addView(t);
 
-        TextView total = TvUi.text(this, s.episodeCount > 0 ? s.episodeCount + " 集" : "选集与分季", 11, TvUi.DIM);
+        TextView total = TvUi.text(this, s.episodeCount > 0 ? s.episodeCount + " 集" : "选集与分季", 12, TvUi.DIM);
         total.setSingleLine();
-        total.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        total.setPadding(0, dp(3), 0, 0);
+        total.setEllipsize(TextUtils.TruncateAt.END);
+        total.setPadding(0, dp(4), 0, 0);
         text.addView(total);
 
         String metric = s.metricLine();
         if (!metric.isEmpty()) {
-            TextView metricView = TvUi.text(this, metric, 10, TvUi.DIM);
+            TextView metricView = TvUi.text(this, metric, 11, TvUi.FAINT);
             metricView.setSingleLine();
-            metricView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            metricView.setEllipsize(TextUtils.TruncateAt.END);
             metricView.setPadding(0, dp(2), 0, 0);
             metricView.setTag("search-metric:" + s.seriesId);
             text.addView(metricView);
@@ -310,8 +337,9 @@ public class SearchActivity extends TvActivity {
         String summary = WatchBadges.summary(badge);
         if (!summary.isEmpty()) {
             TextView p = TvUi.text(this, summary, 11, TvUi.ACCENT);
+            p.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             p.setSingleLine();
-            p.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            p.setEllipsize(TextUtils.TruncateAt.END);
             p.setPadding(0, dp(3), 0, 0);
             p.setTag("search-watch:" + s.seriesId);
             text.addView(p);
@@ -342,7 +370,7 @@ public class SearchActivity extends TvActivity {
         if (cards) for (int i = 0; i < count; i++) {
             LinearLayout item = (LinearLayout) results.getChildAt(i);
             View copy = item.getChildAt(1);
-            int copyWidth = Math.max(1, cellWidth - item.getPaddingLeft() - item.getPaddingRight() - dp(50));
+            int copyWidth = Math.max(1, cellWidth - item.getPaddingLeft() - item.getPaddingRight() - dp(56));
             copy.measure(View.MeasureSpec.makeMeasureSpec(copyWidth, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             cellHeight = Math.max(cellHeight, copy.getMeasuredHeight() + item.getPaddingTop() + item.getPaddingBottom());

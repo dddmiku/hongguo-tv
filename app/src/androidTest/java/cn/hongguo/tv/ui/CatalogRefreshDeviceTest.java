@@ -81,16 +81,17 @@ public final class CatalogRefreshDeviceTest extends InstrumentationTestCase {
         getInstrumentation().waitForIdleSync();
         onUi(() -> {
             int columns = integerField(MainActivity.class, activity, "browseColumns");
-            assertTrue("片库应使用至少 6 列，实际 " + columns, columns >= 6 && columns <= 7);
+            assertTrue("片库应使用 4-5 列电视大海报布局，实际 " + columns, columns >= 4 && columns <= 5);
             ViewGroup content = (ViewGroup) field(MainActivity.class, activity, "content");
             List<ViewGroup> rows = cardRows(content);
-            assertEquals("18 部作品应按响应式列数分成三行", 3, rows.size());
+            int expectedRows = (18 + columns - 1) / columns;
+            assertEquals("18 部作品应按响应式列数正确分行", expectedRows, rows.size());
             ViewGroup firstRow = rows.get(0);
             assertEquals("首行应填满响应式列数", columns, firstRow.getChildCount());
             for (int i = 0; i < firstRow.getChildCount(); i++) {
                 View card = firstRow.getChildAt(i);
                 assertTrue("首行混入了非作品空间", String.valueOf(card.getTag()).startsWith("series:"));
-                assertTrue("卡片高度仍占用过多屏幕", card.getHeight() <= dp(190));
+                assertTrue("卡片高度仍占用过多屏幕", card.getHeight() <= dp(256));
             }
             View first = firstRow.getChildAt(0);
             View secondRowCard = rows.get(1).getChildAt(0);
@@ -101,13 +102,7 @@ public final class CatalogRefreshDeviceTest extends InstrumentationTestCase {
             secondRowCard.getLocationInWindow(secondAt);
             int viewportBottom = scrollAt[1] + scroll.getHeight();
             assertTrue("首行作品未完整显示", firstAt[1] + first.getHeight() <= viewportBottom);
-            if (scroll.getHeight() >= dp(430)) {
-                assertTrue("标准电视至少应完整显示两行作品",
-                        secondAt[1] + secondRowCard.getHeight() <= viewportBottom);
-            } else {
-                assertTrue("短屏片库第二行应露出，不能只剩一行",
-                        secondAt[1] < viewportBottom);
-            }
+            assertTrue("片库第二行应露出引导翻阅，不能只剩一行", secondAt[1] < viewportBottom);
             TextView title = firstTextView(first, "受控片单长标题");
             assertNotNull("首张卡片没有显示标题", title);
             assertEquals("标题应保留两行", 2, title.getMaxLines());
@@ -133,9 +128,9 @@ public final class CatalogRefreshDeviceTest extends InstrumentationTestCase {
             View hero = root.findViewWithTag("hero:" + firstId);
             assertNotNull("首页主推入口消失", hero);
             View heroPanel = (View) hero.getParent();
-            assertTrue("首页主推仍过高", heroPanel.getHeight() <= dp(104));
+            assertTrue("首页主推仍过高", heroPanel.getHeight() <= dp(176));
             View first = root.findViewWithTag("series:" + firstId + ":hot_score");
-            assertTrue("横栏卡片仍过高", first.getHeight() <= dp(150));
+            assertTrue("横栏卡片仍过高", first.getHeight() <= dp(240));
             ViewGroup rail = (ViewGroup) first.getParent();
             assertEquals("热播栏作品数变化", 18, rail.getChildCount());
             HorizontalScrollView railScroll = (HorizontalScrollView) rail.getParent();
@@ -148,7 +143,7 @@ public final class CatalogRefreshDeviceTest extends InstrumentationTestCase {
                 card.getLocationInWindow(cardAt);
                 if (cardAt[0] + card.getWidth() <= railRight) visible++;
             }
-            assertTrue("首屏横栏只露出少量大图，实际完整可见=" + visible, visible >= 8);
+            assertTrue("首屏横栏只露出少量大图，实际完整可见=" + visible, visible >= 5);
             first.getLocationInWindow(cardAt);
             View scroll = (View) field(MainActivity.class, activity, "scroll");
             int[] viewAt = new int[2];

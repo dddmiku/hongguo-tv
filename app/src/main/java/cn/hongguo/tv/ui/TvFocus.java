@@ -9,6 +9,8 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.widget.HorizontalScrollView;
+import android.widget.ScrollView;
 
 /**
  * TV 焦点样式。
@@ -32,13 +34,15 @@ import android.view.ViewParent;
 final class TvFocus {
 
     /** 品牌红。 */
-    static final int ACCENT = 0xFFEAC58B;
+    static final int ACCENT = 0xFFECC98E;
+    /** 高亮聚焦金框。 */
+    static final int ACCENT_BRIGHT = 0xFFFFE7BA;
     /** 卡片/条目常态背景。 */
-    static final int SURFACE = 0xFF182438;
+    static final int SURFACE = 0xFF162338;
     /** 焦点态背景。 */
-    static final int FOCUSED = 0xFF304159;
+    static final int FOCUSED = 0xFF263954;
     /** 页面底色（比卡片更暗，形成层次）。 */
-    static final int BG = 0xFF0D1523;
+    static final int BG = 0xFF0A111D;
     /** 主文字。 */
     static final int TEXT = 0xFFF5F5F5;
     /** 次要文字。 */
@@ -64,21 +68,89 @@ final class TvFocus {
         v.setFocusable(true);
         v.setFocusableInTouchMode(true);
         v.setClickable(true);
-        v.setBackground(stateBg(ctx, radiusDp, SURFACE, FOCUSED, 0xFF324259, ACCENT));
+        v.setBackground(stateBg(ctx, radiusDp, SURFACE, FOCUSED, 0xFF2A3C56, ACCENT_BRIGHT));
         // 焦点时只抬层级（让阴影盖住相邻卡片），不改 scale。
         // 3dp 的轻微上浮足够让卡片「跳出来」，且不会改变占位尺寸。
         v.setOnFocusChangeListener((view, has) -> {
             view.animate()
-                    .translationZ(has ? dp(ctx, 3) : 0)
+                    .translationZ(has ? dp(ctx, 4) : 0)
                     .setDuration(120)
                     .start();
-            view.setElevation(has ? dp(ctx, 10) : 0);
+            view.setElevation(has ? dp(ctx, 12) : 0);
+            if (has) {
+                scrollIntoView(view);
+            }
         });
         // 描边 2dp 画在视图内部（GradientDrawable.setStroke 向内），
         // 不需要越界，理论上不会被裁。但父链若 clipToPadding=true，
         // elevation 阴影仍会被切，保持不裁剪。
         disableClipping(v);
         enableSingleTapActivation(v);
+    }
+
+    /**
+     * 电视遥控器焦点居中滚动：
+     * 当卡片在 HorizontalScrollView 或 ScrollView 内获焦时，自动平滑滚入舒适可见区，
+     * 避免卡片紧贴屏幕边缘或半截被裁，同时不影响垂直页面的正常导航。
+     */
+    static void scrollIntoView(View view) {
+        if (view == null) return;
+        view.post(() -> {
+            if (!view.isFocused() || !view.isAttachedToWindow()) return;
+            ViewParent p = view.getParent();
+            int guard = 0;
+            while (p instanceof ViewGroup && guard++ < 8) {
+                if (p instanceof HorizontalScrollView) {
+                    HorizontalScrollView hsv = (HorizontalScrollView) p;
+                    int vw = hsv.getWidth();
+                    if (vw > 0) {
+                        int left = relativeLeft(view, hsv);
+                        int target = left + view.getWidth() / 2 - vw / 2;
+                        int maxScroll = hsv.getChildCount() > 0
+                                ? Math.max(0, hsv.getChildAt(0).getWidth() - vw) : 0;
+                        hsv.smoothScrollTo(Math.max(0, Math.min(target, maxScroll)), 0);
+                    }
+                } else if (p instanceof ScrollView) {
+                    ScrollView sv = (ScrollView) p;
+                    int vh = sv.getHeight();
+                    if (vh > 0) {
+                        int top = relativeTop(view, sv);
+                        int bottom = top + view.getHeight();
+                        int cur = sv.getScrollY();
+                        int margin = dp(view.getContext(), 28);
+                        if (top < cur + margin) {
+                            sv.smoothScrollTo(0, Math.max(0, top - margin));
+                        } else if (bottom > cur + vh - margin) {
+                            int maxScroll = sv.getChildCount() > 0
+                                    ? Math.max(0, sv.getChildAt(0).getHeight() - vh) : 0;
+                            sv.smoothScrollTo(0, Math.min(maxScroll, bottom - vh + margin));
+                        }
+                    }
+                    break;
+                }
+                p = p.getParent();
+            }
+        });
+    }
+
+    private static int relativeLeft(View view, ViewGroup ancestor) {
+        int left = view.getLeft();
+        ViewParent parent = view.getParent();
+        while (parent instanceof View && parent != ancestor) {
+            left += ((View) parent).getLeft();
+            parent = parent.getParent();
+        }
+        return left;
+    }
+
+    private static int relativeTop(View view, ViewGroup ancestor) {
+        int top = view.getTop();
+        ViewParent parent = view.getParent();
+        while (parent instanceof View && parent != ancestor) {
+            top += ((View) parent).getTop();
+            parent = parent.getParent();
+        }
+        return top;
     }
 
     /**

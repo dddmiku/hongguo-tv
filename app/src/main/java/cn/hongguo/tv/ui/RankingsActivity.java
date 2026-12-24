@@ -1,6 +1,7 @@
 package cn.hongguo.tv.ui;
 
 import android.os.Bundle;
+import android.graphics.Typeface;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -9,6 +10,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
+import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import cn.hongguo.tv.api.Api;
@@ -118,22 +120,26 @@ public class RankingsActivity extends TvActivity {
 
     private void buildUi() {
         LinearLayout root = TvUi.column(this);
-        root.setBackgroundColor(TvUi.BG);
-        root.setPadding(dp(32), dp(16), dp(32), dp(16));
+        root.setBackground(TvUi.screenBackdrop());
+        root.setPadding(dp(48), dp(12), dp(48), dp(10));
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
         LinearLayout header = TvUi.row(this);
         back = TvUi.button(this, "‹ 返回", false, this::finish);
-        back.setMinHeight(dp(36));
+        back.setMinHeight(dp(40));
         back.setTextSize(15);
+        back.setPadding(dp(14), 0, dp(14), 0);
         back.setTag("rank-back");
-        header.addView(back, new LinearLayout.LayoutParams(dp(76), dp(36)));
-        TextView title = TvUi.heading(this, "排行榜", 23);
+        header.addView(back, new LinearLayout.LayoutParams(dp(88), dp(40)));
+        TextView title = TvUi.heading(this, "排行榜", 24);
+        title.setGravity(Gravity.CENTER_VERTICAL);
         title.setPadding(dp(16), 0, 0, 0);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         categories = TvUi.row(this);
         header.addView(categories);
-        root.addView(header, new LinearLayout.LayoutParams(-1, dp(40)));
+        root.addView(header, new LinearLayout.LayoutParams(-1, dp(44)));
         LinearLayout filters = TvUi.row(this);
-        filters.setPadding(0, dp(8), 0, dp(8));
+        filters.setPadding(0, dp(3), 0, dp(4));
         boards = TvUi.row(this);
         boardsScroll = new HorizontalScrollView(this);
         boardsScroll.setFocusable(false);
@@ -149,14 +155,18 @@ public class RankingsActivity extends TvActivity {
         status.setSingleLine();
         status.setEllipsize(TextUtils.TruncateAt.END);
         status.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        filters.addView(status, new LinearLayout.LayoutParams(dp(130), -1));
-        root.addView(filters, new LinearLayout.LayoutParams(-1, dp(52)));
+        filters.addView(status, new LinearLayout.LayoutParams(dp(168), -1));
+        root.addView(filters, new LinearLayout.LayoutParams(-1, dp(42)));
         resultsScroll = new ScrollView(this);
         resultsScroll.setFocusable(false);
         resultsScroll.setVerticalScrollBarEnabled(false);
+        resultsScroll.setClipChildren(false);
+        resultsScroll.setClipToPadding(false);
         results = new GridLayout(this);
         results.setColumnCount(columns);
         results.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
+        results.setClipChildren(false);
+        results.setClipToPadding(false);
         resultsScroll.addView(results, new ScrollView.LayoutParams(-1, -2));
         resultsScroll.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             if (r - l != oldR - oldL || b - t != oldB - oldT) layoutResults();
@@ -174,7 +184,8 @@ public class RankingsActivity extends TvActivity {
         boards.removeAllViews();
         String[][] types = {{"系列剧", "series"}, {"漫剧", "comic"},
                 {"真人剧", "short_play"}, {"AI 剧", "ai_series"}};
-        for (String[] type : types) {
+        for (int i = 0; i < types.length; i++) {
+            String[] type = types[i];
             TextView tab = TvUi.tab(this, type[0], category.equals(type[1]), () -> {
                 if (category.equals(type[1])) return;
                 category = type[1];
@@ -183,10 +194,11 @@ public class RankingsActivity extends TvActivity {
                 renderControls();
                 load();
             });
-            compactTab(tab);
+            categoryTab(tab, i > 0);
             tab.setTag("rank-category:" + type[1]);
             categories.addView(tab);
         }
+        int boardIndex = 0;
         for (String[] choice : Api.rankBoards(category)) {
             TextView tab = TvUi.tab(this, choice[1], board.equals(choice[0]), () -> {
                 if (board.equals(choice[0])) return;
@@ -195,15 +207,17 @@ public class RankingsActivity extends TvActivity {
                 renderControls();
                 load();
             });
-            compactTab(tab);
+            compactTab(tab, boardIndex++ > 0);
             tab.setTag("rank-board:" + choice[0]);
             boards.addView(tab);
         }
         filterTab = TvUi.tab(this, "分类 ∨", !panel.isEmpty() || !background.isEmpty(), this::openFilterMenu);
         filterTab.setTextSize(14);
         filterTab.setMinHeight(dp(36));
-        filterTab.setPadding(dp(10), 0, dp(10), 0);
-        filterTab.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(36)));
+        filterTab.setPadding(dp(12), 0, dp(12), 0);
+        LinearLayout.LayoutParams filterLp = new LinearLayout.LayoutParams(-2, dp(36));
+        filterLp.setMargins(dp(6), 0, 0, 0);
+        filterTab.setLayoutParams(filterLp);
         filterTab.setTag("rank-filter");
         boards.addView(filterTab);
         updateFilterTab();
@@ -306,11 +320,22 @@ public class RankingsActivity extends TvActivity {
         load();
     }
 
-    private void compactTab(TextView tab) {
+    private void categoryTab(TextView tab, boolean withLeadingGap) {
         tab.setTextSize(15);
+        tab.setMinHeight(dp(40));
+        tab.setPadding(dp(16), 0, dp(16), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(40));
+        if (withLeadingGap) lp.setMargins(dp(6), 0, 0, 0);
+        tab.setLayoutParams(lp);
+    }
+
+    private void compactTab(TextView tab, boolean withLeadingGap) {
+        tab.setTextSize(14);
         tab.setMinHeight(dp(36));
         tab.setPadding(dp(14), 0, dp(14), 0);
-        tab.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(36)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(36));
+        if (withLeadingGap) lp.setMargins(dp(6), 0, 0, 0);
+        tab.setLayoutParams(lp);
     }
 
     private void load() {
@@ -479,23 +504,25 @@ public class RankingsActivity extends TvActivity {
         int width = resultsScroll.getWidth() - resultsScroll.getPaddingLeft() - resultsScroll.getPaddingRight();
         int height = resultsScroll.getHeight() - resultsScroll.getPaddingTop() - resultsScroll.getPaddingBottom();
         if (width <= 0 || height <= 0) return;
-        columns = Math.max(1, Math.min(3, (width + dp(8)) / dp(280)));
+        int gap = dp(8);
+        columns = Math.max(1, Math.min(3, (width + gap) / dp(280)));
         // Clear explicit old row/column specs before reducing the column count.
         for (int i = 0; i < results.getChildCount(); i++)
             results.getChildAt(i).setLayoutParams(new GridLayout.LayoutParams());
         results.setColumnCount(columns);
-        int cellWidth = (width - dp(8) * (columns - 1)) / columns;
+        int cellWidth = (width - gap * (columns - 1)) / columns;
         // Four rows fit the actual viewport, including gaps. A wide phone can
         // have much less vertical space than a 16:9 TV after density fitting.
-        int cellHeight = Math.min(dp(96), Math.max(1, (height - dp(8) * 3) / 4));
-        int verticalPadding = cellHeight < dp(96) ? dp(4) : dp(8);
+        int cellHeight = Math.min(dp(96), Math.max(1, (height - gap * 3) / 4));
+        int verticalPadding = cellHeight < dp(96) ? dp(4) : dp(6);
+        int horizontalPaddingLeft = dp(10), horizontalPaddingRight = dp(12);
         for (int i = 0; i < results.getChildCount(); i++) {
             View item = results.getChildAt(i);
             if (!(item instanceof LinearLayout)) continue;
             LinearLayout row = (LinearLayout) item;
-            row.setPadding(dp(8), verticalPadding, dp(10), verticalPadding);
+            row.setPadding(horizontalPaddingLeft, verticalPadding, horizontalPaddingRight, verticalPadding);
             View copy = row.getChildAt(1);
-            int copyWidth = Math.max(1, cellWidth - row.getPaddingLeft() - row.getPaddingRight() - dp(50));
+            int copyWidth = Math.max(1, cellWidth - row.getPaddingLeft() - row.getPaddingRight() - dp(56));
             copy.measure(View.MeasureSpec.makeMeasureSpec(copyWidth, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             // Preserve two-line titles and both metadata lines when larger
@@ -508,16 +535,23 @@ public class RankingsActivity extends TvActivity {
                     GridLayout.spec(i / columns), GridLayout.spec(i % columns));
             params.width = cellWidth;
             params.height = item instanceof LinearLayout ? cellHeight : dp(44);
-            params.setMargins(0, 0, i % columns + 1 < columns ? dp(8) : 0, dp(8));
+            params.setMargins(0, 0, i % columns + 1 < columns ? gap : 0, gap);
             item.setLayoutParams(params);
             if (item instanceof LinearLayout) {
                 View cover = ((LinearLayout) item).getChildAt(0);
                 LinearLayout.LayoutParams coverParams = (LinearLayout.LayoutParams) cover.getLayoutParams();
-                coverParams.height = Math.min(dp(68), cellHeight - verticalPadding * 2);
+                coverParams.height = Math.max(1, Math.min(dp(76), cellHeight - verticalPadding * 2));
                 cover.setLayoutParams(coverParams);
             }
         }
         linkFocus();
+    }
+
+    private static int rankBadgeColor(int rank) {
+        if (rank == 1) return 0xFFECC98E;
+        if (rank == 2) return 0xFFD0D9E4;
+        if (rank == 3) return 0xFFD69F6E;
+        return 0xE6131F30;
     }
 
     private View rankRow(Api.Series series, WatchBadge badge) {
@@ -530,31 +564,37 @@ public class RankingsActivity extends TvActivity {
                 + (series.category.isEmpty() ? "" : "，" + series.category)
                 + (summary.isEmpty() ? ("，" + series.hot) : "，" + summary)
                 + (watchSummary.isEmpty() ? "" : "，" + watchSummary));
-        row.setPadding(dp(8), dp(8), dp(10), dp(8));
-        TvFocus.applyCard(row, this, 10);
+        row.setPadding(dp(10), dp(8), dp(12), dp(8));
+        TvFocus.applyCard(row, this, 12);
         FrameLayout cover = new FrameLayout(this);
-        cover.addView(TvUi.poster(this, series.cover, 50, 68), new FrameLayout.LayoutParams(-1, -1));
-        TextView rank = TvUi.heading(this, String.valueOf(series.rank), 14);
+        cover.setBackground(TvFocus.round(this, 8, 0xFF213046, 0, 0));
+        cover.setClipToOutline(true);
+        ImageView posterImage = TvUi.poster(this, series.cover, 56, 76);
+        posterImage.setBackground(TvFocus.round(this, 8, 0xFF213046, 0, 0));
+        cover.addView(posterImage, new FrameLayout.LayoutParams(-1, -1));
+        TextView rank = TvUi.heading(this, String.valueOf(series.rank), 13);
         rank.setGravity(Gravity.CENTER);
         rank.setTextColor(series.rank <= 3 ? TvUi.BG : TvUi.TEXT);
-        rank.setBackground(TvFocus.round(this, 5, series.rank <= 3 ? TvUi.ACCENT : 0xE6182438, 0, 0));
-        cover.addView(rank, new FrameLayout.LayoutParams(dp(25), dp(23), Gravity.TOP | Gravity.START));
+        rank.setBackground(TvFocus.round(this, 6, rankBadgeColor(series.rank), 0, 0));
+        FrameLayout.LayoutParams rankLp = new FrameLayout.LayoutParams(dp(26), dp(22), Gravity.TOP | Gravity.START);
+        rankLp.setMargins(dp(3), dp(3), 0, 0);
+        cover.addView(rank, rankLp);
         int percent = WatchBadges.percent(badge);
         if (percent > 0) {
             LinearLayout bar = new LinearLayout(this);
             bar.setOrientation(LinearLayout.HORIZONTAL);
-            bar.setBackgroundColor(0x66000000);
+            bar.setBackgroundColor(0x88000000);
             View fill = new View(this);
             fill.setBackgroundColor(TvUi.ACCENT);
             bar.addView(fill, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, percent));
             View rest = new View(this);
             bar.addView(rest, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 100 - percent));
-            cover.addView(bar, new FrameLayout.LayoutParams(-1, dp(2), Gravity.BOTTOM));
+            cover.addView(bar, new FrameLayout.LayoutParams(-1, dp(3), Gravity.BOTTOM));
         }
-        row.addView(cover, new LinearLayout.LayoutParams(dp(50), dp(68)));
+        row.addView(cover, new LinearLayout.LayoutParams(dp(56), dp(76)));
         LinearLayout copy = TvUi.column(this);
         copy.setGravity(Gravity.CENTER_VERTICAL);
-        copy.setPadding(dp(10), 0, 0, 0);
+        copy.setPadding(dp(12), 0, 0, 0);
         String primary = series.primaryMetric();
         LinearLayout titleRow = TvUi.row(this);
         TextView title = TvUi.heading(this, series.title, 15);
@@ -562,13 +602,14 @@ public class RankingsActivity extends TvActivity {
         title.setEllipsize(TextUtils.TruncateAt.END);
         titleRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         if (!primary.isEmpty()) {
-            TextView primaryBadge = TvUi.text(this, primary, 11, TvUi.ACCENT);
-            primaryBadge.setSingleLine(true);
-            primaryBadge.setEllipsize(TextUtils.TruncateAt.END);
+            TextView primaryBadge = TvUi.pill(this, primary, TvUi.ACCENT_BRIGHT, TvUi.ACCENT_SOFT, 0);
+            primaryBadge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            primaryBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
             primaryBadge.setMaxWidth(dp(86));
-            primaryBadge.setPadding(dp(6), 0, 0, 0);
             primaryBadge.setTag("rank-primary:" + series.seriesId);
-            titleRow.addView(primaryBadge, new LinearLayout.LayoutParams(-2, -2));
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
+            badgeLp.setMargins(dp(6), 0, 0, 0);
+            titleRow.addView(primaryBadge, badgeLp);
         }
         copy.addView(titleRow);
         String detail;
@@ -579,7 +620,7 @@ public class RankingsActivity extends TvActivity {
         TextView meta = TvUi.text(this, detail, 11, TvUi.DIM);
         meta.setSingleLine();
         meta.setEllipsize(TextUtils.TruncateAt.END);
-        meta.setPadding(0, dp(3), 0, dp(1));
+        meta.setPadding(0, dp(2), 0, dp(1));
         copy.addView(meta);
         String metrics = series.secondaryMetricLine();
         if (metrics.isEmpty() && primary.isEmpty()) {

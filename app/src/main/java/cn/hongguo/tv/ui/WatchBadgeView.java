@@ -38,26 +38,28 @@ final class WatchBadgeView {
 
     static void decorate(FrameLayout box, Context context, WatchBadge badge, int widthDp, int heightDp) {
         if (box == null || context == null || badge == null) return;
+        int chipSize = widthDp >= 100 ? 10 : 8;
+        int inset = widthDp >= 100 ? 4 : 2;
         String season = WatchBadges.seasonText(badge);
         if (!season.isEmpty()) {
-            TextView chip = chip(context, season, 0xFFFFFFFF, 0xD91A2638, 8);
-            chip.setMaxWidth(TvFocus.dp(context, Math.max(30, widthDp - 4)));
+            TextView chip = chip(context, season, 0xFFFFFFFF, 0xE6131F30, chipSize);
+            chip.setMaxWidth(TvFocus.dp(context, Math.max(30, widthDp - inset * 2)));
             chip.setTag("watch-season");
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.TOP | Gravity.END);
-            params.setMargins(0, TvFocus.dp(context, 2), TvFocus.dp(context, 2), 0);
+            params.setMargins(0, TvFocus.dp(context, inset), TvFocus.dp(context, inset), 0);
             box.addView(chip, params);
         }
         String state = WatchBadges.posterStateText(badge);
         if (!state.isEmpty()) {
-            TextView chip = chip(context, state, 0xFF10202F, 0xF2EAC58B, 8);
-            chip.setMaxWidth(TvFocus.dp(context, Math.max(30, widthDp - 4)));
+            TextView chip = chip(context, state, 0xFF0A111D, 0xF5ECC98E, chipSize);
+            chip.setMaxWidth(TvFocus.dp(context, Math.max(30, widthDp - inset * 2)));
             chip.setTag("watch-state");
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM | Gravity.START);
-            params.setMargins(TvFocus.dp(context, 2), 0, 0, TvFocus.dp(context, 2));
+            params.setMargins(TvFocus.dp(context, inset), 0, 0, TvFocus.dp(context, inset + 2));
             box.addView(chip, params);
         }
         int percent = WatchBadges.percent(badge);
@@ -65,14 +67,14 @@ final class WatchBadgeView {
             LinearLayout bar = new LinearLayout(context);
             bar.setTag("watch-bar");
             bar.setOrientation(LinearLayout.HORIZONTAL);
-            bar.setBackgroundColor(0x66000000);
+            bar.setBackgroundColor(0x88000000);
             View fill = new View(context);
             fill.setBackgroundColor(TvUi.ACCENT);
             bar.addView(fill, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, percent));
             View rest = new View(context);
             bar.addView(rest, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 100 - percent));
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, TvFocus.dp(context, 2), Gravity.BOTTOM);
+                    LinearLayout.LayoutParams.MATCH_PARENT, TvFocus.dp(context, widthDp >= 100 ? 3 : 2), Gravity.BOTTOM);
             box.addView(bar, params);
         }
     }
