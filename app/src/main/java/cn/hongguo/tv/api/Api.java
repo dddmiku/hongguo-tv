@@ -98,11 +98,11 @@ public final class Api {
         this.v5Signer = productionV5Signer();
         this.identitySource = () -> candidateIdentity != null
                 ? new String[]{candidateIdentity.deviceId(), candidateIdentity.installId(),
-                candidateIdentity.cdid(), "", ""}
+                candidateIdentity.cdid(), "", "", candidateIdentity.klinkEgdi()}
                 : cn.hongguo.tv.account.DeviceIdentity.awaitReady(application);
         this.committedIdentitySource = () -> candidateIdentity != null
                 ? new String[]{candidateIdentity.deviceId(), candidateIdentity.installId(),
-                candidateIdentity.cdid(), "", ""}
+                candidateIdentity.cdid(), "", "", candidateIdentity.klinkEgdi()}
                 : cn.hongguo.tv.account.DeviceIdentity.awaitCommitted(application).tuple();
         this.credentialsSource = () -> {
             if (candidateIdentity != null) return Credentials.EMPTY;
@@ -264,6 +264,15 @@ public final class Api {
         q.put("device_id", device[0]);
         q.put("iid", device[1]);
         q.put("cdid", device[2]);
+        if (device.length > 5 && device[5] != null && !device[5].isEmpty()) {
+            String klink = device[5];
+            boolean valid = klink.length() <= 128;
+            for (int index = 0; valid && index < klink.length(); index++) {
+                char value = klink.charAt(index);
+                if (value < 0x21 || value > 0x7e) valid = false;
+            }
+            if (valid) q.put("klink_egdi", klink);
+        }
         return q;
     }
 
@@ -271,10 +280,8 @@ public final class Api {
         Map<String, String> h = new LinkedHashMap<>();
         h.put("user-agent", cn.hongguo.tv.account.DeviceRegistration.userAgent(null));
         h.put("accept", "application/json");
-        // The desktop client always sends these two; without them the player
-        // model routes answer HTTP 200 with a zero-byte body on this account.
-        h.put("x-tt-store-region", "cn");
-        h.put("x-tt-store-region-src", "did");
+        h.put("x-tt-store-region", "cn-sc");
+        h.put("x-tt-store-region-src", "uid");
         h.put("passport-sdk-version",
                 cn.hongguo.tv.account.DeviceRegistration.passportSdkVersion());
         Credentials credentials = credentialsSource.load();
@@ -285,6 +292,58 @@ public final class Api {
         if (json) {
             h.put("content-type", "application/json; charset=utf-8");
         }
+        return h;
+    }
+
+    private static boolean isPlaybackModelPath(String path) {
+        return path.equals(PLAYER_BUCKET_PATH) || path.equals(SINGLE_MODEL_PATH)
+                || path.equals(V5_PATH) || path.startsWith("/novel/player/multi_video_model/");
+    }
+
+    private static String playbackCookie(String accountCookie, String installId) {
+        StringBuilder out = new StringBuilder();
+        if (accountCookie != null && !accountCookie.isEmpty()) {
+            for (String part : accountCookie.split(";")) {
+                String one = part.trim();
+                if (one.isEmpty()) continue;
+                int equals = one.indexOf('=');
+                String name = equals < 0 ? one : one.substring(0, equals).trim();
+                if ("install_id".equalsIgnoreCase(name)) continue;
+                if (out.length() > 0) out.append("; ");
+                out.append(one);
+            }
+        }
+        if (installId != null && !installId.isEmpty()) {
+            if (out.length() > 0) out.append("; ");
+            out.append("install_id=").append(installId);
+        }
+        return out.toString();
+    }
+
+    private Map<String, String> playbackHeaders(String[] identity, long now) {
+        Map<String, String> h = headers(true);
+        String[] pinned = identity == null ? null : identity.clone();
+        Credentials credentials = credentialsSource == null ? Credentials.EMPTY : credentialsSource.load();
+        if (credentials == null) credentials = Credentials.EMPTY;
+        String installId = pinned != null && pinned.length > 1 ? pinned[1] : "";
+        String cookie = playbackCookie(credentials.cookie, installId);
+        if (!cookie.isEmpty()) h.put("cookie", cookie); else h.remove("cookie");
+        if (!credentials.token.isEmpty()) h.put("x-tt-token", credentials.token);
+        int random = java.util.concurrent.ThreadLocalRandom.current().nextInt(100000000, 1000000000);
+        h.put("user-agent", cn.hongguo.tv.account.DeviceRegistration.userAgent(null));
+        h.put("accept-encoding", "gzip");
+        h.put("accept", "application/json; charset=utf-8,application/x-protobuf");
+        h.put("content-type", "application/json; charset=utf-8");
+        h.put("x-xs-from-web", "0");
+        h.put("x-ss-req-ticket", String.valueOf(now));
+        h.put("x-reading-request", now + "-" + random);
+        h.put("x-vc-bdturing-sdk-version", "4.0.3.cn");
+        h.put("lc", "101");
+        h.put("sdk-version", "2");
+        h.put("passport-sdk-version",
+                cn.hongguo.tv.account.DeviceRegistration.passportSdkVersion());
+        h.put("x-tt-store-region", "cn-sc");
+        h.put("x-tt-store-region-src", "uid");
         return h;
     }
 
@@ -314,6 +373,11 @@ public final class Api {
 
     private String url(String path, Map<String, String> extra, String[] pinnedIdentity)
             throws IOException {
+        return url(path, extra, pinnedIdentity, clock.nowMillis());
+    }
+
+    private String url(String path, Map<String, String> extra, String[] pinnedIdentity, long nowMs)
+            throws IOException {
         Map<String, String> q = pinnedIdentity == null ? baseQuery()
                 : baseQuery(pinnedIdentity);
         if (extra != null) {
@@ -328,7 +392,7 @@ public final class Api {
                     q.getOrDefault("version_code",
                             cn.hongguo.tv.account.DeviceRegistration.versionCode()));
         }
-        q.put("_rticket", String.valueOf(clock.nowMillis()));
+        q.put("_rticket", String.valueOf(nowMs));
         StringBuilder sb = new StringBuilder(HOST).append(path).append('?');
         boolean first = true;
         for (Map.Entry<String, String> e : q.entrySet()) {
@@ -407,7 +471,9 @@ public final class Api {
 
     private Reply postLegacyReply(String path, String jsonBody, String[] identity)
             throws IOException {
-        Map<String,String> requestHeaders = headers(true);
+        long now = clock.nowMillis();
+        Map<String,String> requestHeaders = isPlaybackModelPath(path)
+                ? playbackHeaders(identity, now) : headers(true);
         byte[] bytes = jsonBody.getBytes(StandardCharsets.UTF_8);
         if (path.startsWith("/novel/player/")) {
             try {
@@ -417,7 +483,7 @@ public final class Api {
                 requestHeaders.put("x-ss-stub", body.digest);
             } catch (org.json.JSONException error) { throw new IOException("请求格式异常"); }
         }
-        return transport.post(url(path, null, identity), requestHeaders, bytes,
+        return transport.post(url(path, null, identity, now), requestHeaders, bytes,
                 signerFor(identity));
     }
 
@@ -2103,36 +2169,8 @@ public final class Api {
         // uncommitted identity must short-circuit before any route is touched.
         String[] identity = requestCommittedIdentity();
         IOException lastError = null;
-        PlaybackV5.SigningException v5SigningError = null;
 
-        // Contract 1: verified portable-v5 raw multi-model route.
-        try {
-            Reply reply = postV5Reply(PlaybackV5.body(vid), identity);
-            requireTerminalHttp(reply);
-            if (reply.ok()) {
-                JSONObject response = parseJson(reply);
-                rejectTerminalBusinessCode(response);
-                Log.d(TAG, "v5MultiVideoModel " + vid + " code=" + businessCode(response)
-                        + " tracks=" + trackCount(response));
-                if (findVideoModel(response, vid) != null) return response;
-            } else {
-                lastError = new IOException("接口无响应（HTTP " + reply.code + "）");
-            }
-        } catch (TerminalPlaybackException error) {
-            throw error;
-        } catch (PlaybackV5.SigningException error) {
-            rethrowIfCancelled(error);
-            v5SigningError = error;
-            lastError = error;
-            Log.w(TAG, "v5MultiVideoModel 签名失败，继续兼容路由");
-        } catch (IOException error) {
-            rethrowIfCancelled(error);
-            lastError = error;
-            Log.w(TAG, "v5MultiVideoModel 失败，继续兼容路由");
-        }
-        checkCancelled();
-
-        // Contract 2: legacy player-bucket route (gzip + existing signer).
+        // Contract 1: captured 7.4.7.32 player route (gzip JSON + native signer).
         try {
             JSONObject modern = legacyPlayerBucketModel(vid, identity);
             if (modern != null) {
@@ -2150,7 +2188,7 @@ public final class Api {
         }
         checkCancelled();
 
-        // Contract 3: signed single-video model route.
+        // Contract 2: signed single-video model route.
         try {
             JSONObject single = singleVideoModel(vid, identity);
             if (single != null) {
@@ -2168,7 +2206,7 @@ public final class Api {
         }
         checkCancelled();
 
-        // Contract 4: legacy video_tab GET fallback, with one retry on empty body.
+        // Contract 3: legacy video_tab GET fallback, with one retry on empty body.
         Map<String, String> q = new LinkedHashMap<>();
         q.put("video_id", vid);
         q.put("need_all_video_definition", "1");
@@ -2194,7 +2232,6 @@ public final class Api {
             }
         }
         if (j == null) {
-            if (v5SigningError != null) throw v5SigningError;
             throw tabError == null ? new IOException("接口无响应") : tabError;
         }
         if (j.optInt("code", -1) != 0) {
@@ -2284,7 +2321,8 @@ public final class Api {
             biz.put("need_all_video_definition", true);
             biz.put("need_mp4_align", false);
             biz.put("use_os_player", false);
-            biz.put("use_server_dns", false);
+            biz.put("use_server_dns", true);
+            biz.put("use_server_dns_scene", "cold_start_stage");
             biz.put("video_platform", 1024);
             org.json.JSONObject map = new org.json.JSONObject();
             map.put("1004", new org.json.JSONArray().put(vid));

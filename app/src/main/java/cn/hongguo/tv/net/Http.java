@@ -10,6 +10,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Locale;
+import java.util.zip.GZIPInputStream;
 
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
@@ -149,6 +151,11 @@ public final class Http {
 
             int code = conn.getResponseCode();
             InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String encoding = conn.getContentEncoding();
+            if (in != null && encoding != null
+                    && encoding.toLowerCase(Locale.ROOT).contains("gzip")) {
+                in = new GZIPInputStream(in);
+            }
             String text = in == null ? "" : readAll(in);
             if (code >= 400) {
                 Log.w(TAG, method + " HTTP=" + code + " responseBytes=" + text.length());

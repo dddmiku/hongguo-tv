@@ -362,7 +362,7 @@ public final class DeviceIdentityMigrationConcurrencyDeviceTest extends Instrume
                 "contextKey", String.class, String[].class, String.class, int.class);
         method.setAccessible(true);
         return (String) method.invoke(null, "8662",
-                new String[]{deviceId, installId, cdid}, "7.3.9.32", 73932);
+                new String[]{deviceId, installId, cdid}, "7.4.7.32", 74732);
     }
 
     private static DeviceIdentityMigration.Snapshot readSnapshotUnlocked(File path) throws Exception {

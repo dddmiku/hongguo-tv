@@ -129,8 +129,9 @@ android {
         // 1.3.26：修复 HEIC 封面在低版本/精简 ROM 电视与投影仪无法显示（#7），及连续播放 2–3 集后自动连播失效（#8）。
         // 1.3.27：客厅大屏 TV UI 2.0 布局重构（动态焦点舞台、大海报横廊、5 列片库、宽屏首屏选集详情、3 列金银铜榜单与统一大屏搜索/历史）。
         // 1.3.28：新增客厅大屏设置页（播放偏好、缓存管理、账号与数据、更新与遥控器指南）。
-        versionCode 44
-        versionName "1.3.28"
+        // 1.3.29：对齐官方 7.4.7.32 APP 端原生播放契约、gzip 响应解码、revision 3 身份迁移与 klink_egdi 持久化。
+        versionCode 45
+        versionName "1.3.29"
 
 
         ndk {
@@ -223,6 +224,7 @@ android {
                 '**/NativeSignerInitializationDeviceTest.java',
                 '**/DeviceIdentityMigrationConcurrencyDeviceTest.java',
                 '**/CandidateModelHostDeviceTest.java',
+                '**/MobilePlaybackDeviceTest.java',
                 '**/QaAccountFixture.java'
             )
         }

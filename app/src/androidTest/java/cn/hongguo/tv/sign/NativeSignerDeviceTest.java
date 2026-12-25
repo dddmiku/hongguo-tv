@@ -24,7 +24,7 @@ public class NativeSignerDeviceTest extends InstrumentationTestCase {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("User-Agent", DeviceRegistration.userAgent(context));
         Map<String, String> signed = new RequestSigner(context).sign(
-                "https://api3-normal-lq.fqnovel.com/reading/user/info/v?version_name=7.3.9.32&version_code=73932&aid=8662", headers);
+                "https://api3-normal-lq.fqnovel.com/reading/user/info/v?version_name=7.4.7.32&version_code=74732&aid=8662", headers);
         assertTrue(signed.containsKey("X-Argus"));
         assertTrue(signed.containsKey("X-Gorgon"));
         assertTrue(signed.containsKey("X-Khronos"));
@@ -32,7 +32,7 @@ public class NativeSignerDeviceTest extends InstrumentationTestCase {
         // A second signing call exercises the ready path when only the SDK's
         // HTTP manager callback exists, as on the packaged ARM32 implementation.
         assertTrue(new RequestSigner(context).sign(
-                "https://api3-normal-lq.fqnovel.com/reading/user/info/v?version_name=7.3.9.32&version_code=73932&aid=8662", headers)
+                "https://api3-normal-lq.fqnovel.com/reading/user/info/v?version_name=7.4.7.32&version_code=74732&aid=8662", headers)
                 .containsKey("X-Gorgon"));
         assertTrue(RequestSigner.isReady());
         android.util.Log.i("HgNativeCheck", "processBits=" + (process64Bit ? 64 : 32)

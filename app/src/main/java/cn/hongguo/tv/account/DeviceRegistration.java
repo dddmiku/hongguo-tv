@@ -23,19 +23,18 @@ import org.json.JSONObject;
 public final class DeviceRegistration {
     private static final int MAX_BYTES = 65536;
     private static final String APP_PACKAGE = "com.phoenix.read";
-    private static final String VERSION = "7.3.9.32";
-    private static final String VERSION_CODE = "73932";
-    private static final String CHANNEL = "update_64";
-    private static final String DEVICE_MODEL = "25053RT47C";
-    private static final String DEVICE_BRAND = "Redmi";
-    private static final String DEVICE_MANUFACTURER = "Xiaomi";
-    private static final String RESOLUTION = "1280*2772";
-    private static final String ROM_VERSION = "BP2A.250605.031.A3";
-    private static final String PASSPORT_SDK_VERSION = "50561";
+    private static final String VERSION = "7.4.7.32";
+    private static final String VERSION_CODE = "74732";
+    private static final String CHANNEL = "seo_laxin_pc_android";
+    private static final String DEVICE_MODEL = "V2364A";
+    private static final String DEVICE_BRAND = "vivo";
+    private static final String DEVICE_MANUFACTURER = "vivo";
+    private static final String RESOLUTION = "1440*2560";
+    private static final String ROM_VERSION = "V417IR release-keys";
+    private static final String PASSPORT_SDK_VERSION = "5051452";
     private static final String PROFILE_USER_AGENT =
-            "com.phoenix.read/73932 (Linux; U; Android 16; zh_CN; 25053RT47C; "
-                    + "Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 "
-                    + "QuicVersion:c67e9834 2025-09-08)";
+            "com.phoenix.read/74732 (Linux; U; Android 15; zh_CN_#Hans; V2364A; "
+                    + "Build/V417IR;tt-ok/3.12.13.20)";
     private static final String REGISTRATION_URL =
             "https://log.snssdk.com/service/2/device_register/?aid=8662&app_name=novelread";
     private static final String LIBRARY_SHA256_ARM64 = "e8cdc23d52b38509342c8a84a16fe2b18e381064cd41435d166c6436cd9769ca";
@@ -74,7 +73,7 @@ public final class DeviceRegistration {
     public interface Encryptor { byte[] encrypt(byte[] input) throws Exception; }
 
     public static String versionName() { return VERSION; }
-    public static int versionCodeInt() { return 73932; }
+    public static int versionCodeInt() { return 74732; }
     public static String versionCode() { return VERSION_CODE; }
     public static String romVersion() { return ROM_VERSION; }
     public static String passportSdkVersion() { return PASSPORT_SDK_VERSION; }
@@ -96,36 +95,40 @@ public final class DeviceRegistration {
      */
     public static Map<String, String> profile(Context context) {
         Map<String, String> values = new LinkedHashMap<>();
-        values.put("ac", "wifi");
+        values.put("device_platform", "android");
+        values.put("os", "android");
+        values.put("ssmix", "a");
         values.put("channel", CHANNEL);
         values.put("aid", "8662");
         values.put("app_name", "novelread");
         values.put("version_code", VERSION_CODE);
         values.put("version_name", VERSION);
-        values.put("device_platform", "android");
-        values.put("os", "android");
-        values.put("ssmix", "a");
+        values.put("manifest_version_code", VERSION_CODE);
+        values.put("update_version_code", VERSION_CODE);
+        values.put("resolution", RESOLUTION);
+        values.put("dpi", "640");
         values.put("device_type", DEVICE_MODEL);
         values.put("device_brand", DEVICE_BRAND);
         values.put("language", "zh");
-        values.put("os_api", "36");
-        values.put("os_version", "16");
-        values.put("manifest_version_code", VERSION_CODE);
-        values.put("resolution", RESOLUTION);
-        values.put("dpi", "520");
-        values.put("update_version_code", VERSION_CODE);
+        values.put("os_api", "35");
+        values.put("os_version", "15");
+        values.put("ac", "wifi");
+        values.put("is_64_runtime", "true");
+        values.put("is_64_device", "true");
         values.put("host_abi", "arm64-v8a");
         values.put("dragon_device_type", "phone");
         values.put("pv_player", VERSION_CODE);
+        values.put("is_x86_device", "false");
         values.put("compliance_status", "0");
         values.put("need_personal_recommend", "1");
         values.put("player_so_load", "1");
         values.put("is_android_pad_screen", "0");
+        values.put("rom_version", ROM_VERSION);
         return Collections.unmodifiableMap(values);
     }
 
     /**
-     * Full passport/account profile aligned with the verified 73932 device
+     * Full passport/account profile aligned with the verified 74732 device
      * snapshot. Native signer defaults and login form fields both derive from
      * this single definition so no legacy hardware/version can leak in.
      */
@@ -135,10 +138,10 @@ public final class DeviceRegistration {
         values.put("device_manufacturer", DEVICE_MANUFACTURER);
         values.put("device_type", DEVICE_MODEL);
         values.put("resolution", RESOLUTION);
-        values.put("dpi", "520");
+        values.put("dpi", "640");
         values.put("os", "android");
-        values.put("os_version", "16");
-        values.put("os_api", "36");
+        values.put("os_version", "15");
+        values.put("os_api", "35");
         values.put("rom_version", ROM_VERSION);
         values.put("host_abi", "arm64" + "-v8a");
         values.put("channel", CHANNEL);
@@ -183,7 +186,7 @@ public final class DeviceRegistration {
         return Collections.unmodifiableMap(values);
     }
 
-    /** The verified 73932 player/registration UA; independent of the TV hardware. */
+    /** The verified 74732 player/registration UA; independent of the TV hardware. */
     public static String userAgent(Context context) {
         return PROFILE_USER_AGENT;
     }
@@ -208,7 +211,7 @@ public final class DeviceRegistration {
     }
 
     /**
-     * Production registration JSON. Mirrors the verified anonymous 73932
+     * Production registration JSON. Mirrors the verified anonymous 74732
      * contract and never carries account cookies, tokens or old identifiers.
      */
     static JSONObject registrationPayload(DeviceIdentityMigration.Seed seed, long now)
@@ -220,20 +223,20 @@ public final class DeviceRegistration {
                     .put("app_name", "novelread")
                     .put("package", APP_PACKAGE)
                     .put("app_version", VERSION)
-                    .put("version_code", 73932)
-                    .put("update_version_code", 73932)
-                    .put("manifest_version_code", 73932)
+                    .put("version_code", 74732)
+                    .put("update_version_code", 74732)
+                    .put("manifest_version_code", 74732)
                     .put("sdk_version", "6.18.0")
                     .put("device_platform", "android")
                     .put("os", "Android")
-                    .put("os_version", "16")
-                    .put("os_api", 36)
+                    .put("os_version", "15")
+                    .put("os_api", 35)
                     .put("device_model", DEVICE_MODEL)
                     .put("device_brand", DEVICE_BRAND)
                     .put("device_manufacturer", DEVICE_MANUFACTURER)
-                    .put("density_dpi", 520)
+                    .put("density_dpi", 640)
                     .put("display_density", "mdpi")
-                    .put("resolution", "1280x2772")
+                    .put("resolution", "1440x2560")
                     .put("language", "zh")
                     .put("timezone", 8)
                     .put("access", "wifi")
@@ -338,7 +341,15 @@ public final class DeviceRegistration {
                 throw failure("RESPONSE");
             String device = responseId(response, "device_id_str", "device_id");
             String install = responseId(response, "install_id_str", "install_id", "iid");
-            return new DeviceIdentityMigration.RegistrationResult(device, install);
+            String klink = response.optString("klink_egdi", "");
+            if (!klink.isEmpty()) {
+                if (klink.length() > 128) throw failure("RESPONSE");
+                for (int index = 0; index < klink.length(); index++) {
+                    char value = klink.charAt(index);
+                    if (value < 0x21 || value > 0x7e) throw failure("RESPONSE");
+                }
+            }
+            return new DeviceIdentityMigration.RegistrationResult(device, install, klink);
         } catch (RegistrationException error) { throw failure(error.code()); }
         catch (JSONException | RuntimeException error) { throw failure("RESPONSE"); }
     }

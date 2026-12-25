@@ -184,6 +184,34 @@ public class DeviceRegistrationTest {
         assertEquals("4444444444444444444", reversed.installId());
     }
 
+    @Test public void registrationPreservesKlinkTokenAndMigrationRoundTripsIt() throws Exception {
+        String klink = "K".repeat(56);
+        DeviceIdentityMigration.RegistrationResult result = DeviceRegistration.parseResponse(200,
+                new JSONObject().put("device_id_str", "33333333")
+                        .put("install_id_str", "44444444")
+                        .put("klink_egdi", klink).toString().getBytes(StandardCharsets.UTF_8));
+        assertEquals(klink, result.klinkEgdi());
+        for (String invalid : new String[]{"bad token", "bad\nvalue",
+                "x".repeat(129)}) {
+            JSONObject body = new JSONObject().put("device_id_str", "33333333")
+                    .put("install_id_str", "44444444").put("klink_egdi", invalid);
+            try {
+                DeviceRegistration.parseResponse(200, body.toString().getBytes(StandardCharsets.UTF_8));
+                fail("Invalid klink token must be rejected");
+            } catch (DeviceRegistration.RegistrationException expected) {
+                assertEquals("RESPONSE", expected.code());
+            }
+        }
+        File stateFile = new File(files.newFolder(), "klink.json");
+        DeviceIdentityMigration.FileStorage storage = new DeviceIdentityMigration.FileStorage(stateFile);
+        DeviceIdentityMigration.Identity committed = new DeviceIdentityMigration(storage,
+                seed -> new DeviceIdentityMigration.RegistrationResult("33333333", "44444444", klink),
+                candidate -> true).ensureIdentity(null);
+        assertEquals(klink, committed.klinkEgdi());
+        assertEquals(klink, new DeviceIdentityMigration(storage, null, null)
+                .ensureIdentity(null).klinkEgdi());
+    }
+
     @Test public void registrationAcceptsNumericOnlyIdsAndNormalizesToDecimalStrings() throws Exception {
         DeviceIdentityMigration.RegistrationResult mixedNumbers = DeviceRegistration.parseResponse(200,
                 ("{\"code\":0,\"device_id\":33333333,"
@@ -226,28 +254,33 @@ public class DeviceRegistrationTest {
         }
     }
 
-    @Test public void playbackProfileMatchesTheVerified73932ContractAndOrder() {
+    @Test public void playbackProfileMatchesTheVerified74732ContractAndOrder() {
         Map<String, String> profile = DeviceRegistration.profile(null);
         assertEquals(Arrays.asList(
-                "ac", "channel", "aid", "app_name", "version_code", "version_name",
-                "device_platform", "os", "ssmix", "device_type", "device_brand", "language",
-                "os_api", "os_version", "manifest_version_code", "resolution", "dpi",
-                "update_version_code", "host_abi", "dragon_device_type", "pv_player",
-                "compliance_status", "need_personal_recommend", "player_so_load",
-                "is_android_pad_screen"), new ArrayList<>(profile.keySet()));
-        assertEquals("update_64", profile.get("channel"));
-        assertEquals("25053RT47C", profile.get("device_type"));
-        assertEquals("Redmi", profile.get("device_brand"));
-        assertEquals("16", profile.get("os_version"));
-        assertEquals("36", profile.get("os_api"));
-        assertEquals("1280*2772", profile.get("resolution"));
-        assertEquals("520", profile.get("dpi"));
-        assertEquals("73932", profile.get("version_code"));
-        assertEquals("7.3.9.32", profile.get("version_name"));
-        assertEquals("73932", profile.get("manifest_version_code"));
-        assertEquals("73932", profile.get("update_version_code"));
-        assertEquals("73932", profile.get("pv_player"));
+                "device_platform", "os", "ssmix", "channel", "aid", "app_name",
+                "version_code", "version_name", "manifest_version_code", "update_version_code",
+                "resolution", "dpi", "device_type", "device_brand", "language", "os_api",
+                "os_version", "ac", "is_64_runtime", "is_64_device", "host_abi",
+                "dragon_device_type", "pv_player", "is_x86_device", "compliance_status",
+                "need_personal_recommend", "player_so_load", "is_android_pad_screen",
+                "rom_version"), new ArrayList<>(profile.keySet()));
+        assertEquals("seo_laxin_pc_android", profile.get("channel"));
+        assertEquals("V2364A", profile.get("device_type"));
+        assertEquals("vivo", profile.get("device_brand"));
+        assertEquals("15", profile.get("os_version"));
+        assertEquals("35", profile.get("os_api"));
+        assertEquals("1440*2560", profile.get("resolution"));
+        assertEquals("640", profile.get("dpi"));
+        assertEquals("74732", profile.get("version_code"));
+        assertEquals("7.4.7.32", profile.get("version_name"));
+        assertEquals("74732", profile.get("manifest_version_code"));
+        assertEquals("74732", profile.get("update_version_code"));
+        assertEquals("74732", profile.get("pv_player"));
         assertEquals("arm64" + "-v8a", profile.get("host_abi"));
+        assertEquals("true", profile.get("is_64_runtime"));
+        assertEquals("true", profile.get("is_64_device"));
+        assertEquals("false", profile.get("is_x86_device"));
+        assertEquals("V417IR release-keys", profile.get("rom_version"));
         assertFalse(profile.containsKey("cpu_abi"));
     }
 
@@ -283,25 +316,25 @@ public class DeviceRegistrationTest {
         assertEquals(8662, header.getInt("aid"));
         assertEquals("novelread", header.getString("app_name"));
         assertEquals("com.phoenix.read", header.getString("package"));
-        assertEquals("7.3.9.32", header.getString("app_version"));
-        assertEquals(73932, header.getInt("version_code"));
-        assertEquals(73932, header.getInt("update_version_code"));
-        assertEquals(73932, header.getInt("manifest_version_code"));
+        assertEquals("7.4.7.32", header.getString("app_version"));
+        assertEquals(74732, header.getInt("version_code"));
+        assertEquals(74732, header.getInt("update_version_code"));
+        assertEquals(74732, header.getInt("manifest_version_code"));
         assertEquals("6.18.0", header.getString("sdk_version"));
         assertEquals("android", header.getString("device_platform"));
         assertEquals("Android", header.getString("os"));
-        assertEquals("16", header.getString("os_version"));
-        assertEquals(36, header.getInt("os_api"));
-        assertEquals("25053RT47C", header.getString("device_model"));
-        assertEquals("Redmi", header.getString("device_brand"));
-        assertEquals("Xiaomi", header.getString("device_manufacturer"));
-        assertEquals(520, header.getInt("density_dpi"));
+        assertEquals("15", header.getString("os_version"));
+        assertEquals(35, header.getInt("os_api"));
+        assertEquals("V2364A", header.getString("device_model"));
+        assertEquals("vivo", header.getString("device_brand"));
+        assertEquals("vivo", header.getString("device_manufacturer"));
+        assertEquals(640, header.getInt("density_dpi"));
         assertEquals("mdpi", header.getString("display_density"));
-        assertEquals("1280x2772", header.getString("resolution"));
+        assertEquals("1440x2560", header.getString("resolution"));
         assertEquals("zh", header.getString("language"));
         assertEquals(8, header.getInt("timezone"));
         assertEquals("wifi", header.getString("access"));
-        assertEquals("update_64", header.getString("channel"));
+        assertEquals("seo_laxin_pc_android", header.getString("channel"));
         assertEquals("cdid-fixture", header.getString("cdid"));
         assertEquals(16, header.getString("openudid").length());
         for (String forbidden : new String[]{"device_id", "iid", "install_id", "device_id_str",

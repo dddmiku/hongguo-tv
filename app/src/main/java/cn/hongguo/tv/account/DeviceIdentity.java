@@ -46,7 +46,7 @@ public final class DeviceIdentity {
         return value.tuple.clone();
     }
 
-    /** Waits only on a worker, returning a coherent five-field snapshot. */
+    /** Waits only on a worker, returning a coherent identity snapshot. */
     public static String[] awaitReady(Context context) throws IOException {
         return awaitSnapshot(context).tuple();
     }
@@ -199,7 +199,8 @@ public final class DeviceIdentity {
                                 String normalSessionId, String coldSessionId) {
         String normal = session(normalSessionId) ? normalSessionId : seed.installationId() + "#1";
         String cold = session(coldSessionId) ? coldSessionId : seed.requestId();
-        published = new Published(new String[]{identity.deviceId(), identity.installId(), identity.cdid(), normal, cold}, true);
+        published = new Published(new String[]{identity.deviceId(), identity.installId(), identity.cdid(),
+                normal, cold, identity.klinkEgdi()}, true);
     }
 
     private static String[] legacy(SharedPreferences preferences) {

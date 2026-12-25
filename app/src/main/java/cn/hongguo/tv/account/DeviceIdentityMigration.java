@@ -23,8 +23,8 @@ import org.json.JSONObject;
  */
 public final class DeviceIdentityMigration {
     public static final int SCHEMA = 1;
-    public static final int REGISTRY_REVISION = 2;
-    private static final int[] MIGRATABLE_REVISIONS = {1};
+    public static final int REGISTRY_REVISION = 3;
+    private static final int[] MIGRATABLE_REVISIONS = {1, 2};
     private static final int MAX_REGISTRATION_ATTEMPTS = 3;
 
     public enum Phase { PENDING, REGISTERED, COMMITTED }
@@ -67,18 +67,27 @@ public final class DeviceIdentityMigration {
         private final String deviceId;
         private final String installId;
         private final String cdid;
+        private final String klinkEgdi;
 
         public Identity(String deviceId, String installId, String cdid) {
+            this(deviceId, installId, cdid, "");
+        }
+
+        public Identity(String deviceId, String installId, String cdid, String klinkEgdi) {
             if (!registeredId(deviceId) || !registeredId(installId) || !opaqueId(cdid))
+                throw new IllegalArgumentException("Invalid identity");
+            if (klinkEgdi == null || (!klinkEgdi.isEmpty() && !opaqueId(klinkEgdi)))
                 throw new IllegalArgumentException("Invalid identity");
             this.deviceId = deviceId;
             this.installId = installId;
             this.cdid = cdid;
+            this.klinkEgdi = klinkEgdi;
         }
 
         public String deviceId() { return deviceId; }
         public String installId() { return installId; }
         public String cdid() { return cdid; }
+        public String klinkEgdi() { return klinkEgdi; }
         @Override public String toString() { return "Identity[private]"; }
     }
 
@@ -105,13 +114,20 @@ public final class DeviceIdentityMigration {
     public static final class RegistrationResult {
         private final String deviceId;
         private final String installId;
+        private final String klinkEgdi;
 
         public RegistrationResult(String deviceId, String installId) {
+            this(deviceId, installId, "");
+        }
+
+        public RegistrationResult(String deviceId, String installId, String klinkEgdi) {
             this.deviceId = deviceId;
             this.installId = installId;
+            this.klinkEgdi = klinkEgdi == null ? "" : klinkEgdi;
         }
         public String deviceId() { return deviceId; }
         public String installId() { return installId; }
+        public String klinkEgdi() { return klinkEgdi; }
         @Override public String toString() { return "RegistrationResult[private]"; }
     }
 
@@ -168,7 +184,9 @@ public final class DeviceIdentityMigration {
             boolean revisionValid = registryRevision == REGISTRY_REVISION
                     || isMigratableRevision(registryRevision);
             boolean migrationValid = migratedFromRevision == 0
-                    || (registryRevision == REGISTRY_REVISION && isMigratableRevision(migratedFromRevision));
+                    || (isMigratableRevision(migratedFromRevision)
+                    && migratedFromRevision < registryRevision
+                    && revisionValid);
             if (!revisionValid || !migrationValid
                     || generation <= 0 || phase == null || origin == null || seed == null
                     || registrationAttempts < 0 || registrationAttempts > MAX_REGISTRATION_ATTEMPTS
@@ -444,11 +462,15 @@ public final class DeviceIdentityMigration {
         private static Identity identity(JSONObject value, String key) throws JSONException {
             if (value.isNull(key)) return null;
             JSONObject stored = value.getJSONObject(key);
-            return new Identity(stored.getString("deviceId"), stored.getString("installId"), stored.getString("cdid"));
+            return new Identity(stored.getString("deviceId"), stored.getString("installId"),
+                    stored.getString("cdid"), stored.optString("klinkEgdi", ""));
         }
 
         private static JSONObject identity(Identity value) throws JSONException {
-            return new JSONObject().put("deviceId", value.deviceId()).put("installId", value.installId()).put("cdid", value.cdid());
+            JSONObject stored = new JSONObject().put("deviceId", value.deviceId())
+                    .put("installId", value.installId()).put("cdid", value.cdid());
+            if (!value.klinkEgdi().isEmpty()) stored.put("klinkEgdi", value.klinkEgdi());
+            return stored;
         }
 
         private static byte[] encode(Snapshot state) throws IOException {
@@ -625,7 +647,13 @@ public final class DeviceIdentityMigration {
                 catch (Exception failure) { throw failure("REGISTER"); }
                 if (registered == null || !registeredId(registered.deviceId()) || !registeredId(registered.installId()))
                     throw failure("INVALID_REGISTRATION");
-                Identity candidate = new Identity(registered.deviceId(), registered.installId(), state.seed().cdid());
+                Identity candidate;
+                try {
+                    candidate = new Identity(registered.deviceId(), registered.installId(),
+                            state.seed().cdid(), registered.klinkEgdi());
+                } catch (IllegalArgumentException invalid) {
+                    throw failure("INVALID_REGISTRATION");
+                }
                 state = state.registered(candidate);
                 storage.save(state);
             }

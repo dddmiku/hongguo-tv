@@ -41,7 +41,7 @@ public final class NativeSignerInitializationDeviceTest extends InstrumentationT
             Map<String, String> headers = new java.util.LinkedHashMap<>();
             headers.put("user-agent", cn.hongguo.tv.account.DeviceRegistration.userAgent(context));
             Map<String, String> signed = new RequestSigner(context).sign(
-                    "https://api5-normal-sinfonlinea.fqnovel.com/reading/user/info/v?aid=8662&version_name=7.3.9.32&version_code=73932",
+                    "https://api5-normal-sinfonlinea.fqnovel.com/reading/user/info/v?aid=8662&version_name=7.4.7.32&version_code=74732",
                     headers, null, DeviceIdentity.awaitReady(context));
             signedAfterRestore = signed.containsKey("X-Argus") && signed.containsKey("X-Gorgon")
                     && signed.containsKey("X-Khronos");

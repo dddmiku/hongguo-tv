@@ -270,7 +270,7 @@ public final class RequestSigner {
         }
     }
 
-    /** Align omitted URL version fields with the verified 73932 profile. */
+    /** Align omitted URL version fields with the verified 74732 profile. */
     static String versionOrDefault(String version) {
         return version == null || version.isEmpty() ? DeviceRegistration.versionName() : version;
     }

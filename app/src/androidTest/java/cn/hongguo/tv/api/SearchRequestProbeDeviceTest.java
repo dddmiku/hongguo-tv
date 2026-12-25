@@ -29,10 +29,10 @@ public final class SearchRequestProbeDeviceTest extends InstrumentationTestCase 
         for (String variant : new String[]{"current-contract", "count-twenty", "manifest-version", "unsigned", "aligned-version"}) {
             Map<String,String> query = SearchProtocol.query("重生", "0", "", "");
             if ("count-twenty".equals(variant)) query.put("count", "20");
-            if ("manifest-version".equals(variant)) query.put("manifest_version_code", "73932");
+            if ("manifest-version".equals(variant)) query.put("manifest_version_code", "74732");
             if ("aligned-version".equals(variant)) {
-                query.put("version_code", "73932"); query.put("version_name", "7.3.9.32");
-                query.put("update_version_code", "73932");
+                query.put("version_code", "74732"); query.put("version_name", "7.4.7.32");
+                query.put("update_version_code", "74732");
             }
             String url = (String) buildUrl.invoke(api, "/reading/bookapi/search/tab/v", query);
             Bundle status = new Bundle(); status.putString("contractVariant", variant);

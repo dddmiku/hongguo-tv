@@ -39,55 +39,61 @@ public final class PlaybackV5Test {
             + "\"need_all_video_definition\":true,\"need_mp4_align\":false,"
             + "\"use_os_player\":false,\"use_server_dns\":false,\"video_platform\":1024"
             + "},\"mixed_video_id_map\":{\"1004\":[\"" + VID + "\"]}}";
-    private static final List<String> QUERY_KEYS = Arrays.asList(
-            "ac", "channel", "aid", "app_name", "version_code", "version_name",
-            "device_platform", "os", "ssmix", "device_type", "device_brand", "language",
-            "os_api", "os_version", "manifest_version_code", "resolution", "dpi",
-            "update_version_code", "host_abi", "dragon_device_type", "pv_player",
-            "compliance_status", "need_personal_recommend", "player_so_load",
-            "is_android_pad_screen", "iid", "device_id", "cdid");
+    private static final List<String> QUERY_KEYS = expectedQueryKeys();
 
-    @Test public void videoModelSendsRawJsonWithGoldenQueryAndBoundHeaders() throws Exception {
+    @Test public void videoModelUsesNativePlayerRouteGzipAndOfficialHeaders() throws Exception {
         RecordingSigner signer = new RecordingSigner();
-        FakeTransport transport = new FakeTransport(call -> {
-            if (call.url.startsWith(PlaybackV5.BASE_URL)) return modelReply();
-            throw new AssertionError("Unexpected route " + call.url);
+        FakeTransport transport = new FakeTransport(call -> modelReply());
+        int[] legacySignerCalls = {0};
+        Api api = api(transport, signer, Api.Credentials.EMPTY, (url, headers, body) -> {
+            legacySignerCalls[0]++;
+            headers.put("X-Legacy-Signed", "1");
         });
-        Api api = api(transport, signer, Api.Credentials.EMPTY, (url, headers, body) -> { });
         JSONObject response = api.videoModel(VID);
         assertNotNull(Api.findVideoModel(response, VID));
         assertEquals(1, transport.calls.size());
-        assertEquals(1, signer.calls);
-        assertEquals(PlaybackV5.BASE_URL, signer.baseUrl);
-        assertEquals(DEVICE, signer.deviceId);
-        assertEquals(NOW, signer.nowMillis);
-        assertArrayEquals(BODY.getBytes(StandardCharsets.UTF_8), signer.body);
-        assertEquals(QUERY_KEYS, signer.queryNames());
-        assertEquals(DEVICE, signer.queryValue("device_id"));
-        assertEquals(IID, signer.queryValue("iid"));
-        assertEquals(CDID, signer.queryValue("cdid"));
-        assertNull(signer.queryValue("video_platform"));
+        assertEquals(0, signer.calls);
+        assertEquals(1, legacySignerCalls[0]);
         Call call = transport.calls.get(0);
-        assertArrayEquals(BODY.getBytes(StandardCharsets.UTF_8), call.body);
-        assertEquals(expectedUrl(signer.query, NOW, NOW + 3), call.url);
-        assertFalse(call.headers.containsKey("content-encoding"));
+        assertEquals("POST", call.method);
+        assertTrue(call.url, call.url.contains("/novel/player/multi_video_model/player/v1?"));
+        assertEquals(QUERY_KEYS, urlQueryKeys(call.url));
+        assertEquals("gzip", call.headers.get("content-encoding"));
+        assertEquals("gzip", call.headers.get("accept-encoding"));
         assertEquals("application/json; charset=utf-8,application/x-protobuf",
-                call.headers.get("Accept"));
-        assertEquals("application/json; charset=UTF-8", call.headers.get("Content-Type"));
+                call.headers.get("accept"));
+        assertEquals("application/json; charset=utf-8", call.headers.get("content-type"));
         assertEquals("0", call.headers.get("x-xs-from-web"));
-        assertEquals("t=0;n=0", call.headers.get("x-tt-request-tag"));
+        assertEquals("101", call.headers.get("lc"));
         assertEquals("2", call.headers.get("sdk-version"));
-        assertEquals("50561", call.headers.get("passport-sdk-version"));
-        assertEquals("3.7.2.cn", call.headers.get("x-vc-bdturing-sdk-version"));
-        assertEquals("", call.headers.get("x-tt-dt"));
+        assertEquals("5051452", call.headers.get("passport-sdk-version"));
+        assertEquals("4.0.3.cn", call.headers.get("x-vc-bdturing-sdk-version"));
+        assertEquals("cn-sc", call.headers.get("x-tt-store-region"));
+        assertEquals("uid", call.headers.get("x-tt-store-region-src"));
+        assertTrue(call.headers.get("x-reading-request").matches("1800000000000-[0-9]{9}"));
         assertEquals("install_id=" + IID, call.headers.get("cookie"));
         assertFalse(call.headers.containsKey("x-tt-token"));
-        assertEquals("1800000000", call.headers.get("x-khronos"));
-        assertEquals("1800000000003", call.headers.get("x-ss-req-ticket"));
-        assertEquals(ContentBody.digest(BODY.getBytes(StandardCharsets.UTF_8)),
-                call.headers.get("x-ss-stub"));
-        assertEquals(52, call.headers.get("x-gorgon").length());
-        assertNull(call.legacySigner);
+        assertEquals("1800000000000", call.headers.get("x-ss-req-ticket"));
+        assertEquals(ContentBody.digest(call.body), call.headers.get("x-ss-stub"));
+        assertEquals("1", call.headers.get("X-Legacy-Signed"));
+        assertEquals(legacySignerCalls[0] == 1, call.legacySigner != null);
+        JSONObject body = new JSONObject(new String(gunzip(call.body), StandardCharsets.UTF_8));
+        assertEquals("player", body.getString("dr_scene"));
+        assertEquals("cold_start_stage",
+                body.getJSONObject("biz_param").getString("use_server_dns_scene"));
+        assertEquals(1024, body.getJSONObject("biz_param").getInt("video_platform"));
+        assertEquals(VID, body.getJSONObject("mixed_video_id_map").getJSONArray("1004").getString(0));
+    }
+
+    @Test public void nativePlayerRequestIncludesPersistedKlinkToken() throws Exception {
+        String klink = "K".repeat(56);
+        String[] identity = {DEVICE, IID, CDID, "normal-session", "cold-session", klink};
+        FakeTransport transport = new FakeTransport(call -> modelReply());
+        Api api = new Api(transport, new RecordingSigner(), () -> identity.clone(),
+                () -> Api.Credentials.EMPTY, (url, headers, body) -> { }, () -> NOW);
+        assertNotNull(Api.findVideoModel(api.videoModel(VID), VID));
+        String url = transport.calls.get(0).url;
+        assertTrue(url, url.contains("&klink_egdi=" + klink));
     }
 
     @Test public void loggedInCookiePreservesSessionAndReplacesStaleInstallId() throws Exception {
@@ -101,8 +107,9 @@ public final class PlaybackV5Test {
         assertEquals("sessionid=fixture; passport_csrf_token=csrf; install_id=" + IID,
                 headers.get("cookie"));
         assertEquals("token-fixture", headers.get("x-tt-token"));
-        assertEquals(1, signer.calls);
-        assertEquals(BODY, new String(signer.body, StandardCharsets.UTF_8));
+        assertEquals(0, signer.calls);
+        assertEquals("gzip", transport.calls.get(0).headers.get("content-encoding"));
+        assertTrue(transport.calls.get(0).legacySigner != null);
     }
 
     @Test public void inlineModelInPrimaryResponseIsAcceptedWithoutFallback() throws Exception {
@@ -130,7 +137,8 @@ public final class PlaybackV5Test {
                         .put("9999999999999999999", new JSONObject()
                                 .put("video_model", model.toString())))).toString();
         FakeTransport transport = new FakeTransport(call -> {
-            if (call.url.startsWith(PlaybackV5.BASE_URL)) return new Api.Reply(200, reply);
+            if (call.url.contains("/novel/player/multi_video_model/player/v1?"))
+                return new Api.Reply(200, reply);
             return new Api.Reply(200, "");
         });
         Api api = api(transport, signer, Api.Credentials.EMPTY, (url, headers, body) -> { });
@@ -143,12 +151,13 @@ public final class PlaybackV5Test {
         assertTrue(transport.calls.size() > 1);
     }
 
-    @Test public void empty200FromV5FallsBackToSignedPlayerBucketWithAccountBindings() throws Exception {
+    @Test public void emptyPlayerModelFallsBackToSignedSingleRouteWithAccountBindings() throws Exception {
         RecordingSigner signer = new RecordingSigner();
         int[] legacySignatures = {0};
         FakeTransport transport = new FakeTransport(call -> {
-            if (call.url.startsWith(PlaybackV5.BASE_URL)) return new Api.Reply(200, "");
-            if (call.url.contains("/novel/player/multi_video_model/player/v1?")) return modelReply();
+            if (call.url.contains("/novel/player/multi_video_model/player/v1?"))
+                return new Api.Reply(200, "");
+            if (call.url.contains("/novel/player/video_model/v1/?")) return modelReply();
             throw new AssertionError("Unexpected route " + call.url);
         });
         Api api = api(transport, signer, new Api.Credentials("sessionid=fixture", "token-fixture"),
@@ -159,28 +168,29 @@ public final class PlaybackV5Test {
         JSONObject response = api.videoModel(VID);
         assertNotNull(Api.findVideoModel(response, VID));
         assertEquals(2, transport.calls.size());
-        assertEquals(1, signer.calls);
+        assertEquals(0, signer.calls);
         Call first = transport.calls.get(0);
         Call second = transport.calls.get(1);
-        assertTrue(first.url.startsWith(PlaybackV5.BASE_URL));
-        assertArrayEquals(BODY.getBytes(StandardCharsets.UTF_8), first.body);
-        assertFalse(first.headers.containsKey("content-encoding"));
-        assertTrue(second.url.contains("/novel/player/multi_video_model/player/v1?"));
+        assertTrue(first.url.contains("/novel/player/multi_video_model/player/v1?"));
+        assertEquals("gzip", first.headers.get("content-encoding"));
+        assertTrue(second.url.contains("/novel/player/video_model/v1/?"));
         assertEquals("gzip", second.headers.get("content-encoding"));
         assertEquals("1", second.headers.get("X-Legacy-Signed"));
-        assertEquals("sessionid=fixture", second.headers.get("cookie"));
+        assertEquals("sessionid=fixture; install_id=" + IID, second.headers.get("cookie"));
         assertEquals("token-fixture", second.headers.get("x-tt-token"));
-        assertEquals(1, legacySignatures[0]);
-        JSONObject legacyBody = new JSONObject(new String(gunzip(second.body), StandardCharsets.UTF_8));
-        assertEquals("player", legacyBody.getString("dr_scene"));
-        assertEquals("1004", legacyBody.getJSONObject("mixed_video_id_map").keys().next());
+        assertEquals(2, legacySignatures[0]);
+        JSONObject firstBody = new JSONObject(new String(gunzip(first.body), StandardCharsets.UTF_8));
+        assertEquals("player", firstBody.getString("dr_scene"));
+        assertEquals("1004", firstBody.getJSONObject("mixed_video_id_map").keys().next());
+        JSONObject secondBody = new JSONObject(new String(gunzip(second.body), StandardCharsets.UTF_8));
+        assertEquals(VID, secondBody.getString("video_id"));
+        assertEquals(1004, secondBody.getInt("content_type"));
     }
 
     @Test public void singleRouteAndVideoTabRetryRemainAvailableAfterEmptyResponses() throws Exception {
         RecordingSigner signer = new RecordingSigner();
         int[] videoTabCalls = {0};
         FakeTransport transport = new FakeTransport(call -> {
-            if (call.url.startsWith(PlaybackV5.BASE_URL)) return new Api.Reply(200, "");
             if (call.url.contains("/multi_video_model/player/v1?")) return new Api.Reply(200, "");
             if (call.url.contains("/novel/player/video_model/v1/?")) return new Api.Reply(200, "");
             if (call.url.contains("/reading/bookapi/video_tab/video_model/v1/")) {
@@ -192,21 +202,20 @@ public final class PlaybackV5Test {
         Api api = api(transport, signer, Api.Credentials.EMPTY, (url, headers, body) -> { });
         JSONObject response = api.videoModel(VID);
         assertNotNull(Api.findVideoModel(response, VID));
-        assertEquals(5, transport.calls.size());
+        assertEquals(4, transport.calls.size());
         assertEquals(2, videoTabCalls[0]);
         assertEquals("POST", transport.calls.get(0).method);
         assertEquals("POST", transport.calls.get(1).method);
-        assertEquals("POST", transport.calls.get(2).method);
+        assertEquals("GET", transport.calls.get(2).method);
         assertEquals("GET", transport.calls.get(3).method);
-        assertEquals("GET", transport.calls.get(4).method);
-        JSONObject single = new JSONObject(new String(gunzip(transport.calls.get(2).body),
+        JSONObject single = new JSONObject(new String(gunzip(transport.calls.get(1).body),
                 StandardCharsets.UTF_8));
         assertEquals(VID, single.getString("video_id"));
         assertEquals(1004, single.getInt("content_type"));
         assertEquals(3, single.getJSONObject("biz_param").getInt("video_platform"));
         assertEquals("", single.getJSONObject("biz_param").getString("from_video_id"));
         assertEquals(1, single.getJSONObject("biz_param").getInt("source"));
-        assertTrue(transport.calls.get(3).url.contains("video_id=" + VID));
+        assertTrue(transport.calls.get(2).url.contains("video_id=" + VID));
     }
 
     @Test public void cancellationBeforeAndDuringRequestStopsAllFallback() throws Exception {
@@ -229,8 +238,9 @@ public final class PlaybackV5Test {
             Thread.currentThread().interrupt();
             throw new IOException("socket interrupted");
         });
+        int[] signed = {0};
         Api running = api(interrupted, new RecordingSigner(), Api.Credentials.EMPTY,
-                (url, headers, body) -> { throw new AssertionError("Must not fall back after cancel"); });
+                (url, headers, body) -> signed[0]++);
         try {
             running.videoModel(VID);
             fail("Interrupted transport must cancel");
@@ -240,7 +250,9 @@ public final class PlaybackV5Test {
             Thread.interrupted();
         }
         assertEquals(1, interrupted.calls.size());
-        assertTrue(interrupted.calls.get(0).url.startsWith(PlaybackV5.BASE_URL));
+        assertEquals(1, signed[0]);
+        assertTrue(interrupted.calls.get(0).url
+                .contains("/novel/player/multi_video_model/player/v1?"));
     }
 
     @Test public void authenticationAndRestrictionCodesPropagateWithoutFallback() throws Exception {
@@ -253,8 +265,9 @@ public final class PlaybackV5Test {
         for (Object input : authCases) {
             Api.Reply reply = (Api.Reply) input;
             FakeTransport transport = new FakeTransport(call -> reply);
+            int[] signed = {0};
             Api api = api(transport, new RecordingSigner(), Api.Credentials.EMPTY,
-                    (url, headers, body) -> { throw new AssertionError("Terminal code must not fall back"); });
+                    (url, headers, body) -> signed[0]++);
             try {
                 api.videoModel(VID);
                 fail("Authentication response must propagate");
@@ -262,12 +275,14 @@ public final class PlaybackV5Test {
                 assertEquals("手机登录态已失效，请重新登录后播放", error.getMessage());
             }
             assertEquals(1, transport.calls.size());
+            assertEquals(1, signed[0]);
         }
         for (int code : new int[]{110001, 100001, 100002}) {
             FakeTransport transport = new FakeTransport(call ->
                     new Api.Reply(200, "{\"code\":" + code + "}"));
+            int[] signed = {0};
             Api api = api(transport, new RecordingSigner(), Api.Credentials.EMPTY,
-                    (url, headers, body) -> { throw new AssertionError("Restricted code must not fall back"); });
+                    (url, headers, body) -> signed[0]++);
             try {
                 api.videoModel(VID);
                 fail("Restricted response must propagate");
@@ -275,6 +290,7 @@ public final class PlaybackV5Test {
                 assertEquals("手机播放暂时受限，请稍后重试", error.getMessage());
             }
             assertEquals(1, transport.calls.size());
+            assertEquals(1, signed[0]);
         }
     }
 
@@ -304,20 +320,13 @@ public final class PlaybackV5Test {
             PlaybackV5.Result valid = validResult(PlaybackV5.BASE_URL,
                     PlaybackV5.query(IDENTITY), BODY.getBytes(StandardCharsets.UTF_8), NOW, NOW + 3);
             signer.resultOverride = mutate(valid, mutation);
-            FakeTransport transport = new FakeTransport(call -> {
-                if (call.url.startsWith(PlaybackV5.BASE_URL))
-                    throw new AssertionError("Unverified request must not reach transport");
-                return new Api.Reply(200, "");
-            });
-            Api api = api(transport, signer, Api.Credentials.EMPTY, (url, headers, body) -> { });
             try {
-                api.videoModel(VID);
+                PlaybackV5.signAndVerify(signer, IDENTITY, "", "", NOW,
+                        BODY.getBytes(StandardCharsets.UTF_8));
                 fail("Tampered signing result must be rejected");
             } catch (PlaybackV5.SigningException error) {
                 assertEquals("VERIFY", error.code());
             }
-            for (Call call : transport.calls)
-                assertFalse(call.url.startsWith(PlaybackV5.BASE_URL));
         }
     }
 
@@ -423,7 +432,7 @@ public final class PlaybackV5Test {
                 // expected
             }
         }
-        assertEquals(QUERY_KEYS.size(), PlaybackV5.query(
+        assertEquals(DeviceRegistration.profile(null).size() + 3, PlaybackV5.query(
                 new String[]{repeat("1", 10), repeat("2", 10), "c"}).size());
         PlaybackV5.query(new String[]{repeat("1", 24), repeat("2", 24), repeat("c", 128)});
 
@@ -528,38 +537,31 @@ public final class PlaybackV5Test {
                 .requestTicketMillis);
     }
 
-    /**
-     * Cross-module golden vector: real PortableV5Signer -> production adapter ->
-     * PlaybackV5 verifier -> Api request. Uses the exact fixed entropy profile
-     * documented in _work/signer-port/expected.json.
-     */
-    @Test public void realPortableSignerGoldenVectorFlowsThroughApiTransport() throws Exception {
+    /** Keeps the standalone portable adapter working for callers outside Api. */
+    @Test public void portableSignerAdapterStillProducesVerifiedRequests() throws Exception {
         PortableV5Signer.RandomSource fixed = new PortableV5Signer.RandomSource() {
             @Override public void nextBytes(byte[] target) { Arrays.fill(target, (byte) 0x42); }
             @Override public double nextDouble() { return 0.5d; }
         };
         PortableV5Signer signer = new PortableV5Signer(fixed);
-        FakeTransport transport = new FakeTransport(call -> modelReply());
-        // Production adapter is exercised with the deterministic signer.
-        Api api = new Api(transport, Api.portableV5Signer(signer),
-                () -> IDENTITY.clone(), () -> Api.Credentials.EMPTY,
-                (url, headers, body) -> { }, () -> NOW);
-        JSONObject response = api.videoModel(VID);
-        assertNotNull(Api.findVideoModel(response, VID));
-        assertEquals(1, transport.calls.size());
-        Call call = transport.calls.get(0);
-        assertEquals(expectedUrl(PlaybackV5.query(IDENTITY), NOW, NOW + 3), call.url);
-        assertArrayEquals(BODY.getBytes(StandardCharsets.UTF_8), call.body);
-        assertEquals("1800000000", call.headers.get("x-khronos"));
-        assertEquals("1800000000003", call.headers.get("x-ss-req-ticket"));
-        assertEquals("a0nSAA==", call.headers.get("x-ladon"));
-        assertEquals("ANJJaw==", call.headers.get("x-argus"));
-        assertEquals("8404008040011e3c6266606fd2ecfc37255dfeb883b5f3fe296a",
-                call.headers.get("x-gorgon"));
-        assertEquals(48, call.headers.get("x-helios").length());
-        assertEquals(268, call.headers.get("x-medusa").length());
-        assertEquals("A86829F4DECE14FCC7C99AC0853B4D95", call.headers.get("x-ss-stub"));
-        assertEquals("install_id=" + IID, call.headers.get("cookie"));
+        PlaybackV5.Request request = PlaybackV5.signAndVerify(
+                Api.portableV5Signer(signer), IDENTITY, "", "", NOW,
+                BODY.getBytes(StandardCharsets.UTF_8));
+        assertEquals(PlaybackV5.BASE_URL, request.url.substring(0, request.url.indexOf('?')));
+        assertArrayEquals(BODY.getBytes(StandardCharsets.UTF_8), request.body);
+        assertTrue(request.url.contains("version_code=74732"));
+        assertEquals(String.valueOf(NOW / 1000L), request.headers.get("x-khronos"));
+        // 7.4.7.32 画像的 query 摘要命中 selector 偏移 1。
+        assertEquals(String.valueOf(NOW + 1), request.headers.get("x-ss-req-ticket"));
+        assertTrue(request.url.contains("_rticket=" + (NOW + 1)));
+        assertEquals(8, request.headers.get("x-ladon").length());
+        assertEquals(8, request.headers.get("x-argus").length());
+        assertEquals(52, request.headers.get("x-gorgon").length());
+        assertEquals(48, request.headers.get("x-helios").length());
+        assertEquals(268, request.headers.get("x-medusa").length());
+        assertEquals(ContentBody.digest(BODY.getBytes(StandardCharsets.UTF_8)),
+                request.headers.get("x-ss-stub"));
+        assertEquals("install_id=" + IID, request.headers.get("cookie"));
     }
 
     @Test public void searchPinsCommittedIdentityAcrossMobileAndVerificationDetails() throws Exception {
@@ -647,27 +649,27 @@ public final class PlaybackV5Test {
             committedCalls[0]++; return IDENTITY.clone();
         };
         FakeTransport transport = new FakeTransport(call -> {
-            if (call.url.startsWith(PlaybackV5.BASE_URL)) return new Api.Reply(200, "");
             if (call.url.contains("/multi_video_model/player/v1?")) return new Api.Reply(200, "");
             if (call.url.contains("/novel/player/video_model/v1/?")) return new Api.Reply(200, "");
             if (call.url.contains("/reading/bookapi/video_tab/video_model/v1/"))
-                return oneTrackReply();
+                return modelReply();
             throw new AssertionError("Unexpected route " + call.url);
         });
         RecordingSigner signer = new RecordingSigner();
+        int[] nativeCalls = {0};
         Api api = new Api(transport, signer, active, committed, () -> Api.Credentials.EMPTY,
-                (url, headers, body) -> { }, () -> NOW);
+                (url, headers, body) -> nativeCalls[0]++, () -> NOW);
         JSONObject response = api.videoModel(VID);
         assertNotNull(Api.findVideoModel(response, VID));
-        assertEquals(5, transport.calls.size());
+        assertEquals(3, transport.calls.size());
+        assertEquals(3, nativeCalls[0]);
+        assertEquals(0, signer.calls);
         for (Call call : transport.calls) {
             assertTrue(call.url, call.url.contains("device_id=" + DEVICE));
             assertTrue(call.url, call.url.contains("iid=" + IID));
             assertFalse(call.url, call.url.contains("9999000000000001"));
             assertFalse(call.url, call.url.contains("9999000000000002"));
         }
-        assertEquals("The V5 signer must receive the same committed device_id",
-                DEVICE, signer.deviceId);
         assertEquals(1, committedCalls[0]);
         assertEquals("Playback fallback must stay on committed identity", 0, activeCalls[0]);
     }
@@ -740,6 +742,27 @@ public final class PlaybackV5Test {
                            Api.Credentials credentials, cn.hongguo.tv.net.Http.Signer legacySigner) {
         return new Api(transport, signer, () -> IDENTITY.clone(), () -> credentials,
                 legacySigner, () -> NOW);
+    }
+
+    private static List<String> expectedQueryKeys() {
+        List<String> keys = new ArrayList<>(DeviceRegistration.profile(null).keySet());
+        keys.remove("manifest_version_code");
+        keys.add("device_id");
+        keys.add("iid");
+        keys.add("cdid");
+        keys.add("manifest_version_code");
+        keys.add("_rticket");
+        return Collections.unmodifiableList(keys);
+    }
+
+    private static List<String> urlQueryKeys(String url) {
+        List<String> keys = new ArrayList<>();
+        String query = url.substring(url.indexOf('?') + 1);
+        for (String pair : query.split("&")) {
+            int equals = pair.indexOf('=');
+            keys.add(equals < 0 ? pair : pair.substring(0, equals));
+        }
+        return keys;
     }
 
     private static Api.Reply modelReply() {
