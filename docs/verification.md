@@ -1,6 +1,6 @@
-# TV 1.3.32 预约季过滤与“0 集”修复验收（草稿）
+# TV 1.3.32 预约季过滤与“0 集”修复验收
 
-2026-12-26（Asia/Shanghai），版本 `1.3.32` / `versionCode 48`。草稿状态：实现、本地构建与 MuMu 隔离 QA 已完成，尚未提交、未发布。最终验收按要求仅使用 MuMu 模拟器，未再操作实体手机。
+2026-12-26（Asia/Shanghai），版本 `1.3.32` / `versionCode 48`，构建提交 `d2b853f8e0839bac5e3948201f3cb43774235dc9`。正式包名仍为 `cn.hongguo.tv`，沿用原发布签名，同时包含 ARM64 与 ARM32 依赖。
 
 ## 已执行验证
 
@@ -8,21 +8,19 @@
   - `SeasonRepositoryTest` 新增 3 项：季 1 可播 + 季 2 预约 0 集仅返回季 1 且为 `single`；季 1、季 3 可播且季 2 预约返回 `[1,3]` 且不会跳过预约季自动切换；当前预约季保留且不失败。
   - `SeasonPresentationTest` 3 项：非当前预约季不进入可选列表、当前预约季显示“即将上线”且不含“0 集”、单季完整概览隐藏区块。
 - 构建与 lint：`:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintRelease` 成功；lint **0 error / 26 warning**，不声称 warning-free。
-- Release APK `app/build/outputs/apk/release/hongguo-tv-1.3.32.apk` 为 **3,358,906 字节**，SHA-256 `07851680e92e65b3ed56c905b654296f732a40bf37e3cb4c6833c28a17981b37`；`publish.verify_candidate` 通过。
+- Release APK `app/build/outputs/apk/release/hongguo-tv-1.3.32.apk` 为 **3,358,906 字节**，SHA-256 `07851680e92e65b3ed56c905b654296f732a40bf37e3cb4c6833c28a17981b37`；`publish.verify_candidate` 与离线发布预检通过。
 - MuMu Android 15 实例 `127.0.0.1:16384`（独立 `cn.hongguo.tv.qa` 包，媒体音量归零）：
   - `tools/verify-seasons.py --install`：`PlayerSeasonDeviceTest` **10/10** 通过。
   - `tools/verify-seasons.py --details`：`SeriesSeasonsDeviceTest` **2/2** 通过，并拉取详情截图。
   - `tools/verify-player-lifecycle.py --install --full`：**27/27** 通过；同步修正旧测试注入点，使其在 pinned `RequestSigner` 播放路径上仍能触发受控失败。
   - `tools/verify-mobile-playback.py --install --serial 127.0.0.1:16384 --abi arm64-v8a`：**4/4** 通过，截图 `_work/mobile-playback/episode54.png`。
   - `UpdatePromptDeviceTest`：**OK (1 test)**，2.751 秒；主动更新提示状态机、持久化去重、设置页挂起与回首页补弹均未回归。
+- 发布复验：`tools/verify-release.py` 通过，`independentUpdateFeed=true`、`checksumsVerified=true`、`deliveryAssetsVerified=1`，Release：https://github.com/dddmiku/hongguo-tv/releases/tag/v1.3.32 。
 
 ## 验收范围
 
-- 最终验收证据仅来自 MuMu 模拟器 `127.0.0.1:16384`；未继续操作任何实体手机，不包含实体机安装或截图结论。
-
-## 待完成
-
-- 提交并推送源码、核对正式包签名与元数据、发布 Release 并运行 `tools/verify-release.py`。
+- 最终验收证据仅来自 MuMu 模拟器 `127.0.0.1:16384`。此前一次真机覆盖安装不计入验收，收到要求后已停止全部真机操作，后续未再操作任何实体手机。
+- 紧邻下一季为预约季时不会跳过它自动切到更后面的可播季；部分季信息仍保留刷新入口。
 
 # TV 1.3.31 在线更新广播与一次性提示验收
 
