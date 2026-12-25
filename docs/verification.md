@@ -1,12 +1,13 @@
 # TV 1.3.31 在线更新广播与一次性提示验收
 
-2026-12-26（Asia/Shanghai），版本 `1.3.31` / `versionCode 47`。正式包名仍为 `cn.hongguo.tv`，沿用原发布签名，同时包含 ARM64 与 ARM32 依赖。
+2026-12-26（Asia/Shanghai），版本 `1.3.31` / `versionCode 47`，构建提交 `f290df3779a1c1fd176576efa299ab2970f6cf79`。正式包名仍为 `cn.hongguo.tv`，沿用原发布签名，同时包含 ARM64 与 ARM32 依赖。
 
 - JVM：`:app:testDebugUnitTest` 为 **55 个测试套件 / 459 项，0 failure / 0 error / 0 skipped**；`UpdateMonitorTest` 8 项，覆盖首次提示、同版本不重复、新版再次提示、开关关闭、失败指数退避、播放中挂起、进程重启持久化和手动检查去重；`UpdaterTest` 增加远端版本名与 `versionCode` 必须同时高于本机的回归。
 - Release 构建与 lint：`:app:assembleRelease :app:lintRelease` 成功，lint **0 error / 26 warning**，不声称 warning-free。Python 工具测试 **59/59** 通过。
 - 设备更新提示验收（MuMu ARM64 隔离 QA 包，`UpdatePromptDeviceTest`）：**OK (1 test)**。实测首页自动弹出一次 `1.3.32` 更新提示并持久化 `48:1.3.32`；关闭弹窗后强制再次检查同版本不再弹；停留在设置页时只挂起不弹窗，进入首页后补弹一次新版本并写入去重键。
 - 既有设备回归：`SettingsDeviceTest` **3/3**、`HomeResumeDeviceTest` **4/4**、`tools/verify-mobile-playback.py --install` **4/4** 全部通过，确认自动更新开关、首页焦点/返回与真实播放链路未回归。
 - Release APK `app/build/outputs/apk/release/hongguo-tv-1.3.31.apk` 为 **3,358,474 字节**，SHA-256 `535b26d94ee4e6576c8126a49aec5fe2bc79ab1cc0aa09d466ba01a1bd43b7b9`；`publish.verify_candidate` 通过，包名、versionCode 47、versionName 1.3.31、原签名、非 debuggable、双 ABI 与内容校验通过。
+- 发布复验：`tools/verify-release.py` 通过，`independentUpdateFeed=true`、`checksumsVerified=true`、`deliveryAssetsVerified=1`，Release：https://github.com/dddmiku/hongguo-tv/releases/tag/v1.3.31 。
 - 边界：前台在线用户约每 15 分钟检查一次，退后台或关闭后不检查；普通 sideload 应用仍由用户在系统安装器确认最终安装。已安装 1.3.30 及更早版本没有新状态机，必须先升级到 1.3.31 一次，后续版本才会自动提示。
 
 # TV 1.3.29 APP 端播放修复与身份稳定性验收
