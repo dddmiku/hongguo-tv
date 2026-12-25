@@ -1,3 +1,30 @@
+# TV 1.3.29 APP 端播放修复与身份稳定性验收
+
+2026-12-25（Asia/Shanghai），版本 `1.3.29` / `versionCode 45`，构建提交 `3c45b6773e74a212e4777a6e404d69047b811089`。正式包名仍为 `cn.hongguo.tv`，沿用原发布签名，同时包含 ARM64 与 ARM32 依赖。
+
+## 根因与修复
+
+- 官方 7.4.7.32 播放主路径为 gzip JSON + 原生签名的 `/novel/player/multi_video_model/player/v1`；旧实现仍优先便携 V5、使用旧版本画像与旧请求头，主模型接口返回 HTTP 200 空正文。
+- 注册响应会下发 `klink_egdi`，官方客户端持久化并随请求发送；旧实现丢弃该字段，匿名设备连续取流后会被上游判成无效状态并持续返回 HTTP 200 空响应。新版在 revision 3 一次性迁移中保存该字段并注入查询参数。
+- 补齐设备注册与播放画像、官方 UA、播放 headers、gzip 请求与响应解码，并保留单视频模型与 `video_tab` 兼容回退；登录失效、风控、取消与身份未就绪继续快速终止。
+
+## 已执行验证
+
+- JVM：`:app:testDebugUnitTest` 为 **51 个测试套件 / 427 项，0 failure / 0 error / 0 skipped**。
+- Python 工具测试：`python -X utf8 -B -m unittest discover -s tools -p "test_*.py"` 为 **59/59** 通过。
+- Release 构建与 lint：`:app:assembleRelease :app:lintRelease --rerun-tasks` 成功，lint **0 error / 25 warning**，不声称 warning-free。
+- MuMu Android 15 实例 0（`127.0.0.1:16384`，2560×1440，640dpi）独立匿名 QA 包，最终提交重新构建并执行：
+  - `tools/verify-live-qa.py --abi arm64 --install --suite identity --suite signer --suite host-probe --suite diagnostics`：身份注册与持久化 **1/1**、原生签名 **2/2**、当前 host 生产播放模型 **1/1**、原生启动诊断 **1/1**；fresh 身份一次注册提交，持久化 `klink_egdi`，当前 host 返回 `code=0` 与 **5 条轨道**。
+  - `MobilePlaybackDeviceTest` **4/4**（10.883 秒）：模型与 1080p 轨道解析、真实 `MediaPlayer` 对 3 集连续解码播放、主 CDN 失败后的官方备用源下载解码、下一集预加载与无二次取流切换全部通过。证据：`_work/live-arm64/mobile-playback-final.txt`。
+  - 同实现新身份连续 20 轮模型请求与间隔后复测均通过；缺少 `klink_egdi` 的对照请求会触发后续 HTTP 200 空响应。
+- Release APK `app/build/outputs/apk/release/hongguo-tv-1.3.29.apk` 为 **3,347,170 字节**，SHA-256 **`d75c915e7555c53cd3849f891bffb5580e7d8b7cf92aeab10b18ad52bf42721a`**。
+- 发布复验：`tools/verify-release.py` 通过，`independentUpdateFeed=true`、`checksumsVerified=true`、`deliveryAssetsVerified=1`，Release：https://github.com/dddmiku/hongguo-tv/releases/tag/v1.3.29 。
+
+## 覆盖与边界
+
+- 本轮未在实体电视或 ARM32 真机上运行；MuMu 为 Android 15 ARM64/Houdini。设备验证使用独立匿名 QA 包，未覆盖正式用户应用，也未执行真实账号云端写入。
+- 本轮没有操作实体手机；所有 adb 命令均显式指定 MuMu serial `127.0.0.1:16384`。
+
 # TV 1.3.28 客厅大屏设置页与设备回归验收
 
 2026-12-24（Asia/Shanghai），版本 `1.3.28` / `versionCode 44`。正式包名仍为 `cn.hongguo.tv`，沿用原发布签名，同时包含 ARM64 与 ARM32 依赖。
