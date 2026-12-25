@@ -25,13 +25,15 @@ public class UpdaterTest {
                 .put("sha256", "b920c40e43e72d4f876af00990353dd4e022e1bc58ebee7a3da8f0cb360665c1");
         JSONObject manifest = new JSONObject().put("version", "1.4.8")
                 .put("platforms", new JSONObject().put("android-tv", tv));
-        Updater.Result result = Updater.parseFeed("1.3.2", manifest);
+        Updater.Result result = Updater.parseFeed("1.3.2", 18, manifest);
         assertTrue(result.ok);
         assertTrue(result.updateAvailable);
         assertEquals("1.3.3", result.latest);
-        assertFalse(Updater.parseFeed("1.3.3", manifest).updateAvailable);
+        assertEquals(19, result.latestCode);
+        assertEquals("19:1.3.3", result.updateKey());
+        assertFalse(Updater.parseFeed("1.3.3", 19, manifest).updateAvailable);
         tv.remove("sha256");
-        assertFalse(Updater.parseFeed("1.3.2", manifest).ok);
+        assertFalse(Updater.parseFeed("1.3.2", 18, manifest).ok);
     }
 
     @Test public void permissionHandoffContinuesOnceAndDirectInstallDoesNotContinue() {
@@ -78,7 +80,7 @@ public class UpdaterTest {
         for (Object[] field : invalid) {
             JSONObject feed = validFeed();
             feed.getJSONObject("platforms").getJSONObject("android-tv").put((String) field[0], field[1]);
-            assertFalse("Accepted invalid field " + field[0], Updater.parseFeed("1.3.2", feed).ok);
+            assertFalse("Accepted invalid field " + field[0], Updater.parseFeed("1.3.2", 18, feed).ok);
         }
     }
 
@@ -91,11 +93,29 @@ public class UpdaterTest {
         }) {
             JSONObject feed = validFeed();
             feed.getJSONObject("platforms").getJSONObject("android-tv").put("url", url);
-            assertFalse(Updater.parseFeed("1.3.2", feed).ok);
+            assertFalse(Updater.parseFeed("1.3.2", 18, feed).ok);
         }
-        assertFalse(Updater.parseFeed("1.3.2", new JSONObject()).ok);
+        assertFalse(Updater.parseFeed("1.3.2", 18, new JSONObject()).ok);
         JSONObject desktopOnly = new JSONObject().put("platforms", new JSONObject().put("windows", new JSONObject()));
-        assertFalse(Updater.parseFeed("1.3.2", desktopOnly).ok);
+        assertFalse(Updater.parseFeed("1.3.2", 18, desktopOnly).ok);
+    }
+
+    @Test public void requiresBothRemoteVersionNameAndCodeToAdvance() throws Exception {
+        JSONObject feed = validFeed();
+        JSONObject tv = feed.getJSONObject("platforms").getJSONObject("android-tv");
+        Updater.Result same = Updater.parseFeed("1.3.3", 19, feed);
+        assertTrue(same.ok);
+        assertFalse(same.updateAvailable);
+        Updater.Result older = Updater.parseFeed("1.3.4", 20, feed);
+        assertTrue(older.ok);
+        assertFalse(older.updateAvailable);
+
+        tv.put("versionCode", 19);
+        assertFalse(Updater.parseFeed("1.3.2", 19, feed).ok);
+        tv.put("versionCode", 17);
+        assertFalse(Updater.parseFeed("1.3.2", 20, feed).ok);
+        tv.put("versionCode", 20);
+        assertFalse(Updater.parseFeed("1.3.3", 19, feed).ok);
     }
 
     @Test public void versionComparisonHandlesNumericSegmentsAndQaSuffix() {

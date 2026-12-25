@@ -33,6 +33,8 @@ import cn.hongguo.tv.cache.LibraryRepository;
 import cn.hongguo.tv.cache.WatchBadge;
 import cn.hongguo.tv.cache.WatchBadges;
 import cn.hongguo.tv.cache.WatchRecord;
+import cn.hongguo.tv.update.Updater;
+import cn.hongguo.tv.update.UpdateMonitorRuntime;
 
 /** Living-room discovery and a separate filtered library, with stable remote focus. */
 public class MainActivity extends TvActivity {
@@ -77,6 +79,18 @@ public class MainActivity extends TvActivity {
     private final Runnable libraryChanged=()->{if(!isFinishing()&&!isDestroyed()){updateAccount();render();}};
     private boolean updateUiBusy;
     private final cn.hongguo.tv.update.ApkInstaller.Handoff updateHandoff = new cn.hongguo.tv.update.ApkInstaller.Handoff();
+    private final UpdateMonitorRuntime.PromptSink updatePromptSink = new UpdateMonitorRuntime.PromptSink() {
+        @Override public void onUpdateBadge(boolean available) {
+            if (updateBtn == null) return;
+            updateBtn.setText(available ? "更新 •" : "更新");
+            updateBtn.setTextColor(available ? TvUi.ACCENT : TvUi.DIM);
+        }
+
+        @Override public void onAutoUpdatePrompt(Updater.Result result) {
+            if (!resumed || isFinishing() || isDestroyed()) return;
+            showUpdateDialog(result);
+        }
+    };
 
     private static final class SpotlightEntry {
         final Api.Series series;
@@ -91,7 +105,7 @@ public class MainActivity extends TvActivity {
         api=new Api(this);catalogs=new CatalogRepository(this);library=LibraryRepository.get(this);
         resumeSource = api::episodes;
         if(saved!=null){page=saved.getInt("page");genre=saved.getInt("genre");theme=saved.getString("theme","");themeName=saved.getString("themeName","全部题材");sort=saved.getString("sort","hot_score");}
-        buildUi();load(false);loadThemes();autoCheckUpdate();
+        buildUi();load(false);loadThemes();
         cn.hongguo.tv.update.ApkInstaller.cleanOld(this);
         if(cn.hongguo.tv.BuildConfig.DEBUG){android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();Log.i("HgQA","density="+metrics.density+" scaled="+metrics.scaledDensity+" fontScale="+getResources().getConfiguration().fontScale);}
 
@@ -529,10 +543,9 @@ public class MainActivity extends TvActivity {
         });
     }
 
-    private void autoCheckUpdate(){if(!cn.hongguo.tv.cache.PlayerPreferences.autoCheckUpdate(this))return;long previous=getPreferences(0).getLong("update_checked",0);if(System.currentTimeMillis()-previous<86400000)return;new Thread(()->{cn.hongguo.tv.update.Updater.Result result=cn.hongguo.tv.update.Updater.check(this);runOnUiThread(()->{if(isDestroyed())return;if(result.ok)getPreferences(0).edit().putLong("update_checked",System.currentTimeMillis()).apply();if(result.updateAvailable){updateBtn.setText("更新 •");updateBtn.setTextColor(TvUi.ACCENT);}});},"tv-update-check").start();}
-    @Override protected void onResume(){super.onResume();resumed=true;if(library!=null){library.observe(libraryChanged);updateAccount();library.sync(false);library.uploadPending();resumePendingInstall();if(!sections.isEmpty())render();}}
-    @Override protected void onPause(){resumed=false;clearResume(resumeRequest);if(library!=null)library.unobserve(libraryChanged);super.onPause();}
-    @Override protected void onDestroy(){generation++;focusHandler.removeCallbacks(prefetchRun);loaders.shutdownNow();resumeLoader.shutdownNow();prefetchLoader.shutdownNow();if(library!=null)library.unobserve(libraryChanged);super.onDestroy();}
+    @Override protected void onResume(){super.onResume();resumed=true;if(library!=null){library.observe(libraryChanged);updateAccount();library.sync(false);library.uploadPending();resumePendingInstall();if(!sections.isEmpty())render();}UpdateMonitorRuntime.get(this).attach(this,updatePromptSink);}
+    @Override protected void onPause(){resumed=false;UpdateMonitorRuntime.get(this).detach(this);clearResume(resumeRequest);if(library!=null)library.unobserve(libraryChanged);super.onPause();}
+    @Override protected void onDestroy(){UpdateMonitorRuntime.get(this).detach(this);generation++;focusHandler.removeCallbacks(prefetchRun);loaders.shutdownNow();resumeLoader.shutdownNow();prefetchLoader.shutdownNow();if(library!=null)library.unobserve(libraryChanged);super.onDestroy();}
     @Override protected void onSaveInstanceState(Bundle state){state.putInt("page",page);state.putInt("genre",genre);state.putString("theme",theme);state.putString("themeName",themeName);state.putString("sort",sort);super.onSaveInstanceState(state);}
     @Override public boolean dispatchKeyEvent(KeyEvent event){if(event.getAction()==KeyEvent.ACTION_DOWN)userNavigated=true;return super.dispatchKeyEvent(event);}
     @Override public void onBackPressed(){if(scroll.getScrollY()>0){scroll.smoothScrollTo(0,0);navigation.get(page).requestFocus();return;}if(page==1){switchPage(0);return;}super.onBackPressed();}
@@ -597,6 +610,7 @@ public class MainActivity extends TvActivity {
                             .show();
                     return;
                 }
+                UpdateMonitorRuntime.get(this).recordManualResult(r);
                 if (!r.updateAvailable) {
                     new android.app.AlertDialog.Builder(this)
                             .setTitle("已是最新版本")

@@ -12,6 +12,14 @@
 
 迁移 registry revision 独立于应用版本。候选登记后中断只恢复校验，提交后普通更新或跨版本更新只读取同一身份；账号存在时先通过账号连续性校验再切换，不清空旧用户数据。真实 ARM64 QA 同一候选由 REGISTERED 恢复至 COMMITTED，次数仍为 1。
 
+## 在线更新广播与一次性提示
+
+`UpdateMonitor` 是不依赖 Android 类的纯状态机，负责 15 分钟检查间隔、启动/回前台节流、单飞、失败退避和提示去重。失败后的下一次检查按 60 秒起指数退避，单次上限 15 分钟；状态写入独立 `hg_update_state` SharedPreferences，只保存时间戳、失败计数和 `versionCode:version` 去重键，不包含账号或凭据。`UpdateMonitorRuntime` 通过 `Application.ActivityLifecycleCallbacks` 仅在应用有 Activity 处于 started 状态时调度网络检查，进程退后台即取消定时器；它不注册后台服务、JobScheduler、WorkManager 或推送权限。
+
+自动检查尊重设置页 `auto_check_update` 开关；关闭后不调度也不自动提示，手动“立即检查更新”仍走原入口。只有 `MainActivity` 在 resumed 状态注册 `PromptSink`，发现新版时结果先挂起，回到首页才调用现有更新对话框；播放页、设置页和账号页没有 sink，因此不会弹窗或打断播放。提示以 `versionCode:version` 持久化去重，消费即记为已提示，点“稍后”或关闭弹窗后同一版本不会再次自动弹出；手动检查成功后也写入同一去重键，返回首页不再重复自动弹；首页“更新”按钮红点保留，手动检查仍可随时打开对话框。新的 `versionCode/version` 会重新获得一次自动提示机会。
+
+`Updater.Result` 同时携带本机与远端 `versionCode`。更新清单必须同时满足远端版本名和 `versionCode` 高于本机，才判定 `updateAvailable`；两者一高一低视为无效清单并继续尝试镜像，保留原有版本格式、APK URL、大小与 SHA-256 校验。下载后仍由 `ApkInstaller` 核对包名、版本名、`versionCode` 与签名，最终由系统安装器确认覆盖安装。该机制只覆盖当前前台在线用户；已安装 1.3.30 及更早版本需先升级到 1.3.31 一次，后续版本才会自动提示。
+
 ## 播放线路运行时追踪
 
 `PlaybackRouteConfig` 从与桌面版共用的固定 HTTPS 清单 `service/api-runtime.json` 读取纯数据配置：`schemaVersion=1`、单调递增的 `revision`、`refreshSeconds`、`playbackHosts`、`playbackRoutes` 和可选 `playbackProfile`。TV 按顺序尝试五个固定源：`raw.githubusercontent.com/dddmiku/hongguo-desktop/main/...`、`ghproxy.net` 与 `gh-proxy.com` 的固定 raw 镜像、`cdn.jsdelivr.net/gh/dddmiku/hongguo-desktop@main/...`、`fastly.jsdelivr.net/gh/dddmiku/hongguo-desktop@main/...`；每个源都要求无跳转、最终 URL 与允许列表逐字符精确匹配，固定 HTTPS host/path、无 query/userinfo/非 443 端口。第一个通过全部校验的源生效后立即停止，不继续请求后续源；网络或校验失败才尝试下一个源，全部失败保留旧缓存。清单大小上限 16 KiB；主机名只接受 `api*.fqnovel.com` 与 `reading.snssdk.com`；路由只接受内置的五种契约类型、匹配的 GET/POST 方法以及各自官方路径前缀，不允许任意 URL、query、fragment、编码路径或重复方法/路径；`playbackProfile.headers` 只允许十个播放请求头常量，值必须是 1–200 字符的可打印 ASCII，拒绝 Cookie、Token、User-Agent、签名头与换行注入。

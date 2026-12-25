@@ -35,6 +35,7 @@ import cn.hongguo.tv.cache.MediaCache;
 import cn.hongguo.tv.cache.PlayerPreferences;
 import cn.hongguo.tv.update.ApkInstaller;
 import cn.hongguo.tv.update.Updater;
+import cn.hongguo.tv.update.UpdateMonitorRuntime;
 
 /**
  * 10-foot 客厅大屏设置页（TV UI 2.0）。
@@ -766,21 +767,23 @@ public class SettingsActivity extends TvActivity {
         // 卡片 2：更新设置
         LinearLayout updateCard = createCard();
         updateCard.addView(cardTitle("版本更新"));
-        addSettingHeading(updateCard, "启动自动检查更新",
-                "开启后首页每天自动静默检查一次新版本，发现新版在顶栏红点提醒。", false);
+        addSettingHeading(updateCard, "在线自动检查更新",
+                "开启后应用在前台时每 15 分钟检查一次，新版本仅主动提示一次；播放中不打断。", false);
 
         boolean autoUpdate = PlayerPreferences.autoCheckUpdate(this);
         List<TextView> autoUpdateGroup = new ArrayList<>();
         LinearLayout switchRow = optionRow();
         TextView autoOn = optionPill("开启", "settings-auto-update:on", autoUpdate, () -> {
             PlayerPreferences.setAutoCheckUpdate(this, true);
+            UpdateMonitorRuntime.get(this).refreshSettings();
             markSelected(autoUpdateGroup, 0);
-            setStatus("已开启启动自动检查更新");
+            setStatus("已开启在线自动检查更新");
         });
         TextView autoOff = optionPill("关闭", "settings-auto-update:off", !autoUpdate, () -> {
             PlayerPreferences.setAutoCheckUpdate(this, false);
+            UpdateMonitorRuntime.get(this).refreshSettings();
             markSelected(autoUpdateGroup, 1);
-            setStatus("已关闭启动自动检查更新，仍可随时手动检查");
+            setStatus("已关闭在线自动检查更新，仍可随时手动检查");
         });
         addPillToRow(switchRow, autoOn, true);
         addPillToRow(switchRow, autoOff, false);
@@ -832,6 +835,7 @@ public class SettingsActivity extends TvActivity {
                             .show();
                     return;
                 }
+                UpdateMonitorRuntime.get(this).recordManualResult(r);
                 if (!r.updateAvailable) {
                     ApkInstaller.cleanOld(this);
                     new AlertDialog.Builder(this)

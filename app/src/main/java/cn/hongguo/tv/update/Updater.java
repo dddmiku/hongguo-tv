@@ -2,7 +2,9 @@ package cn.hongguo.tv.update;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.util.Log;
 
 import org.json.JSONObject;
@@ -57,7 +59,9 @@ public final class Updater {
     public static final class Result {
         public boolean ok;
         public String current;
+        public int currentCode;
         public String latest;
+        public int latestCode;
         public boolean updateAvailable;
         public String notes = "";
         public String pageUrl = PAGE_URL;
@@ -67,6 +71,12 @@ public final class Updater {
         public String sha256 = "";
         public long size;
         public String error = "";
+
+        /** 自动更新提示的去重键：同一 versionCode/version 只自动提示一次。 */
+        public String updateKey() {
+            if (latestCode <= 0 || latest == null || latest.isEmpty()) return "";
+            return latestCode + ":" + latest;
+        }
 
         /** 给人看的一行话。 */
         public String message() {
@@ -83,11 +93,12 @@ public final class Updater {
     /** 在后台线程调用。 */
     public static Result check(Context ctx) {
         String current = localVersion(ctx);
+        int currentCode = localVersionCode(ctx);
         for (String mirror : LATEST_URLS) {
             try {
                 String body = httpGet(mirror);
                 if (body == null || body.isEmpty()) continue;
-                Result result = parseFeed(current, new JSONObject(body));
+                Result result = parseFeed(current, currentCode, new JSONObject(body));
                 if (result.ok) return result;
             } catch (Exception e) {
                 Log.d(TAG, "更新镜像无法读取");
@@ -95,13 +106,15 @@ public final class Updater {
         }
         Result result = new Result();
         result.current = current;
+        result.currentCode = currentCode;
         result.error = "无法读取有效的 TV 更新信息";
         return result;
     }
 
-    static Result parseFeed(String current, JSONObject j) {
+    static Result parseFeed(String current, int currentCode, JSONObject j) {
         Result r = new Result();
         r.current = current;
+        r.currentCode = currentCode;
         r.error = "更新信息格式异常";
         JSONObject platforms = j.optJSONObject("platforms");
         JSONObject tv = platforms == null ? null : platforms.optJSONObject(TV_KEY);
@@ -110,16 +123,24 @@ public final class Updater {
         String apkUrl = tv.optString("url", "");
         String sha256 = tv.optString("sha256", "");
         long size = tv.optLong("size", 0);
+        int latestCode = tv.optInt("versionCode", 0);
         if (!validVersion(latest) || !sha256.matches("[0-9a-fA-F]{64}")
-                || tv.optInt("versionCode", 0) <= 0 || size <= 0 || size > MAX_APK_BYTES) return r;
+                || latestCode <= 0 || size <= 0 || size > MAX_APK_BYTES) return r;
         String expectedUrl = "https://github.com/" + REPO + "/releases/download/v" + latest
                 + "/hongguo-tv-" + latest + ".APK";
         if (!expectedUrl.equals(apkUrl)) return r;
+        boolean codeNewer = latestCode > currentCode;
+        boolean versionNewer = compare(latest, current) > 0;
+        if (codeNewer != versionNewer) {
+            r.error = "更新版本名与 versionCode 不一致";
+            return r;
+        }
         r.ok = true;
         r.error = "";
         r.latest = latest;
+        r.latestCode = latestCode;
         r.notes = tv.optString("notes", j.optString("notes", ""));
-        r.updateAvailable = compare(latest, r.current) > 0;
+        r.updateAvailable = codeNewer;
         r.apkUrl = apkUrl;
         r.sha256 = sha256;
         r.size = size;
@@ -156,6 +177,20 @@ public final class Updater {
                     .getPackageInfo(ctx.getPackageName(), 0).versionName;
         } catch (Throwable e) {
             return "0.0.0";
+        }
+    }
+
+    private static int localVersionCode(Context ctx) {
+        try {
+            PackageInfo info = ctx.getPackageManager()
+                    .getPackageInfo(ctx.getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                long code = info.getLongVersionCode();
+                return code > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) code;
+            }
+            return info.versionCode;
+        } catch (Throwable e) {
+            return 0;
         }
     }
 

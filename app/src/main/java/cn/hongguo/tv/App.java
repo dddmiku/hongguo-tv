@@ -24,5 +24,6 @@ public class App extends Application {
         super.onCreate();
         RequestSigner.bind(this);
         cn.hongguo.tv.account.DeviceIdentity.begin(this);
+        cn.hongguo.tv.update.UpdateMonitorRuntime.install(this);
     }
 }
