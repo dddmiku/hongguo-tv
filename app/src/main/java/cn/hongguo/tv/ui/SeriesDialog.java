@@ -162,7 +162,8 @@ final class SeriesDialog {
         loader.execute(()->{try{SeasonRepository.Overview result=seasons.overview(sid,refresh);activity.runOnUiThread(()->{if(!active(request,sid))return;overview=result;seasonsLoading=false;render();});}catch(Exception error){activity.runOnUiThread(()->{if(!active(request,sid))return;seasonsLoading=false;seasonError="季信息暂时未能加载，当前剧集可正常播放。";render();});}});
     }
     private void selectSeason(Api.Series selected){
-        if(dismissed||selected.seriesId.equals(series.seriesId))return;
+        if(dismissed||selected==null||selected.seriesId==null||selected.seriesId.equals(series.seriesId))return;
+        if(selected.episodeCount<=0)return;
         missingResume=false;episodeFailed=false;series=selected;intro=selected.intro;episodes=new JSONArray();render();loadCurrent(null);
     }
     private void render(){
@@ -323,8 +324,10 @@ final class SeriesDialog {
     }
     private static String join(List<String> values,int limit){StringBuilder builder=new StringBuilder();for(int i=0;i<values.size()&&i<limit;i++){String value=values.get(i);if(value==null||value.isEmpty())continue;if(builder.length()>0)builder.append(" · ");builder.append(value);}return builder.toString();}
     private void renderSeasons(List<List<View>> focus){
-        if(!seasonsLoading&&seasonError.isEmpty()&&(overview==null||overview.complete&&"single".equals(overview.status)))return;
-        String seasonLabel=overview!=null&&!overview.complete?"已找到 "+overview.items.size()+" 季":"全部季";
+        List<SeasonRepository.Season> items=SeasonPresentation.visibleSeasons(overview,series.seriesId);
+        boolean ambiguous=overview!=null&&"ambiguous".equals(overview.status);
+        if(!seasonsLoading&&seasonError.isEmpty()&&(overview==null||SeasonPresentation.hideSeasonSection(overview,items)&&!ambiguous))return;
+        String seasonLabel=overview!=null&&!overview.complete?"已找到 "+items.size()+" 季":"全部季";
         LinearLayout header=TvUi.row(activity);header.setTag("detail-seasons-header");header.setPadding(0,dp(8),0,dp(4));
         TextView label=TvUi.heading(activity,seasonLabel,16);label.setTag("detail-seasons-heading");header.addView(label);
         if(overview!=null&&!overview.complete&&seasonError.isEmpty()){
@@ -340,15 +343,15 @@ final class SeriesDialog {
             TextView waiting=TvUi.text(activity,"正在查找其他季及各季集数…",12,TvUi.DIM);waiting.setSingleLine(true);waiting.setEllipsize(android.text.TextUtils.TruncateAt.END);waiting.setPadding(dp(10),0,0,0);header.addView(waiting,new LinearLayout.LayoutParams(0,-2,1));
         }
         body.addView(header);
-        if(!seasonError.isEmpty()||overview==null||"ambiguous".equals(overview.status))return;
-        if(overview.items.isEmpty()||overview.items.size()<=1&&overview.complete)return;
+        if(!seasonError.isEmpty()||overview==null||ambiguous)return;
+        if(items.isEmpty()||SeasonPresentation.hideSeasonSection(overview,items))return;
         android.widget.HorizontalScrollView seasonScroll=new android.widget.HorizontalScrollView(activity);
         seasonScroll.setTag("detail-seasons-row");seasonScroll.setFocusable(false);seasonScroll.setHorizontalScrollBarEnabled(false);seasonScroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);seasonScroll.setClipToPadding(false);seasonScroll.setClipChildren(false);
         LinearLayout seasonRow=TvUi.row(activity);List<View> cells=new ArrayList<>();
-        for(int i=0;i<overview.items.size();i++){
-            SeasonRepository.Season season=overview.items.get(i);boolean selected=season.series.seriesId.equals(series.seriesId);
-            String text="第 "+season.number+" 季"+(selected?" · 当前":"")+" · "+season.series.episodeCount+" 集\n"+season.series.title;
-            TextView card=TvUi.tab(activity,text,selected,()->selectSeason(season.series));card.setTag("detail-season:"+season.series.seriesId);card.setContentDescription("查看第 "+season.number+" 季，"+season.series.title+"，共 "+season.series.episodeCount+" 集");card.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);card.setPadding(dp(10),dp(4),dp(10),dp(4));card.setTextSize(13);card.setMaxLines(2);card.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        for(int i=0;i<items.size();i++){
+            SeasonRepository.Season season=items.get(i);boolean selected=season.series.seriesId.equals(series.seriesId);
+            String text=SeasonPresentation.detailCardText(season,selected);
+            TextView card=TvUi.tab(activity,text,selected,()->selectSeason(season.series));card.setTag("detail-season:"+season.series.seriesId);card.setContentDescription(SeasonPresentation.detailDescription(season,selected));card.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);card.setPadding(dp(10),dp(4),dp(10),dp(4));card.setTextSize(13);card.setMaxLines(2);card.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(dp(236),dp(56));params.setMargins(0,0,dp(8),0);seasonRow.addView(card,params);cells.add(card);
         }
         seasonScroll.addView(seasonRow,new android.widget.FrameLayout.LayoutParams(-2,-2));body.addView(seasonScroll,new LinearLayout.LayoutParams(-1,-2));focus.add(cells);

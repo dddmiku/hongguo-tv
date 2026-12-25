@@ -106,6 +106,9 @@ public class PlayerLifecycleDeviceTest extends InstrumentationTestCase {
         LoadFailure fault = new LoadFailure(message);
         loads.add(fault);
         Api api = new Api(getInstrumentation().getTargetContext());
+        // Playback requests use a pinned RequestSigner when available; clear it so the
+        // controlled Http.Signer adapter is the signing boundary on every route.
+        set(api, "signer", null);
         set(api, "signerAdapter", fault);
         main(() -> {
             set(player, "api", api);

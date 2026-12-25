@@ -220,13 +220,18 @@ public final class SeasonRepository {
             }
         }
         List<Season> items = new ArrayList<>();
-        for (Metadata member : members.values()) items.add(new Season(SeasonMatcher.number(member), member.series, member.firstEpisode));
+        for (Metadata member : members.values()) {
+            Season item = new Season(SeasonMatcher.number(member), member.series, member.firstEpisode);
+            // 预约季可以保留官方身份用于刷新，但不能进入可播季列表；当前季即使尚未开播也保留。
+            if (member.series.seriesId.equals(sid) || member.series.episodeCount > 0) items.add(item);
+        }
         Collections.sort(items, (left, right) -> Integer.compare(left.number, right.number));
         Set<Integer> numbers = new HashSet<>(); boolean ambiguous = false;
         for (Season item : items) if (!numbers.add(item.number)) ambiguous = true;
         Season next = null;
         if (ambiguous) { items.clear(); items.add(currentSeason); }
         else for (Metadata member : members.values()) {
+            if (member.series.episodeCount <= 0) continue;
             if (SeasonMatcher.canAutoAdvance(current, member)) {
                 for (Season item : items) if (item.series.seriesId.equals(member.series.seriesId)) next = item;
                 break;
@@ -251,7 +256,7 @@ public final class SeasonRepository {
         Map<String, Metadata> result = source.details(Collections.singletonList(sid));
         checkCanceled(null);
         Metadata full = result == null ? null : result.get(sid);
-        if (full == null || !sid.equals(full.series.seriesId) || full.series.episodeCount <= 0) {
+        if (full == null || !sid.equals(full.series.seriesId)) {
             throw SeasonMatcher.unavailable();
         }
         return full;

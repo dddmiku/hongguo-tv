@@ -20,6 +20,12 @@
 
 `Updater.Result` 同时携带本机与远端 `versionCode`。更新清单必须同时满足远端版本名和 `versionCode` 高于本机，才判定 `updateAvailable`；两者一高一低视为无效清单并继续尝试镜像，保留原有版本格式、APK URL、大小与 SHA-256 校验。下载后仍由 `ApkInstaller` 核对包名、版本名、`versionCode` 与签名，最终由系统安装器确认覆盖安装。该机制只覆盖当前前台在线用户；已安装 1.3.30 及更早版本需先升级到 1.3.31 一次，后续版本才会自动提示。
 
+## 季列表与预约季
+
+`SeasonRepository.collect` 仍把已确认官方身份的预约季保存在 `members` 中，便于后续刷新转为可播；但生成 `overview.items` 时排除非当前且 `episodeCount<=0` 的预约季。当前季即使为 0 集也保留在概览中；`readSingle` 接受已返回的 0 集官方元数据，不再把当前预约季或预约候选误判为读取失败。`single/found` 状态、歧义判断和 `next` 自动切换都只按过滤后的可播季计算；紧邻下一季是预约季时不会跳过它切到更后面的可播季。
+
+`SeasonPresentation` 是详情页与播放器的统一展示规则：保留当前季、过滤非当前 0 集季，0 集统一显示“即将上线”，任何卡片和 contentDescription 都不会生成“0 集”。`SeriesDialog.renderSeasons` 与 `PlayerActivity.displaySeasonPicker` 都再次调用该过滤，避免旧缓存或测试注入绕过仓储规则；只剩一季且 `complete` 时隐藏全部季区块/季选择器及播放器入口，部分结果继续保留刷新入口。`prepareNextSeason` 与季末续播也只接受 `episodeCount>0` 的紧邻下一季。
+
 ## 播放线路运行时追踪
 
 `PlaybackRouteConfig` 从与桌面版共用的固定 HTTPS 清单 `service/api-runtime.json` 读取纯数据配置：`schemaVersion=1`、单调递增的 `revision`、`refreshSeconds`、`playbackHosts`、`playbackRoutes` 和可选 `playbackProfile`。TV 按顺序尝试五个固定源：`raw.githubusercontent.com/dddmiku/hongguo-desktop/main/...`、`ghproxy.net` 与 `gh-proxy.com` 的固定 raw 镜像、`cdn.jsdelivr.net/gh/dddmiku/hongguo-desktop@main/...`、`fastly.jsdelivr.net/gh/dddmiku/hongguo-desktop@main/...`；每个源都要求无跳转、最终 URL 与允许列表逐字符精确匹配，固定 HTTPS host/path、无 query/userinfo/非 443 端口。第一个通过全部校验的源生效后立即停止，不继续请求后续源；网络或校验失败才尝试下一个源，全部失败保留旧缓存。清单大小上限 16 KiB；主机名只接受 `api*.fqnovel.com` 与 `reading.snssdk.com`；路由只接受内置的五种契约类型、匹配的 GET/POST 方法以及各自官方路径前缀，不允许任意 URL、query、fragment、编码路径或重复方法/路径；`playbackProfile.headers` 只允许十个播放请求头常量，值必须是 1–200 字符的可打印 ASCII，拒绝 Cookie、Token、User-Agent、签名头与换行注入。

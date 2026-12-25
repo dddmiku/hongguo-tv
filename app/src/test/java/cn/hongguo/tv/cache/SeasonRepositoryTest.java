@@ -33,6 +33,12 @@ public class SeasonRepositoryTest {
                         .put(new JSONObject().put("vid_index", 1).put("vid", "video-1")));
         return Metadata.from(id, raw);
     }
+    private static Metadata reservation(String id, String title, int number, String album) throws Exception {
+        JSONObject raw = new JSONObject().put("series_title", title).put("content_type", 2)
+                .put("season_index", number).put("related_album_id", album).put("is_multi_season", !album.isEmpty())
+                .put("total_episode", 0).put("episode_cnt", 0);
+        return Metadata.fromIdentity(id, raw);
+    }
     private static class Fixture implements SeasonRepository.Source {
         final Map<String, Metadata> values = new LinkedHashMap<>();
         final AtomicInteger detailCalls = new AtomicInteger(), searchCalls = new AtomicInteger();
@@ -95,6 +101,35 @@ public class SeasonRepositoryTest {
         SeasonRepository.Overview overview = repository(source, new long[]{1}, 128).overview(NEXT);
         assertEquals(Arrays.asList(1, 2, 3), numbers(overview)); assertEquals(2, overview.current.number);
         assertEquals(THIRD, overview.next.series.seriesId);
+    }
+    @Test public void reservationSeasonIsExcludedFromSinglePlayableOverview() throws Exception {
+        Fixture source = new Fixture(metadata(CURRENT, "春风", 1, ALBUM, 12),
+                reservation(NEXT, "夏雨（预约）", 2, ALBUM));
+        SeasonRepository.Overview overview = repository(source, new long[]{1}, 128).overview(CURRENT);
+        assertEquals(Arrays.asList(1), numbers(overview));
+        assertEquals("single", overview.status);
+        assertTrue(overview.complete);
+        assertNull(overview.next);
+        assertEquals(12, overview.current.series.episodeCount);
+    }
+    @Test public void reservationSeasonDoesNotHideLaterPlayableSeasonOrBecomeNext() throws Exception {
+        Fixture source = new Fixture(metadata(CURRENT, "春风", 1, ALBUM, 12),
+                reservation(NEXT, "夏雨（预约）", 2, ALBUM), metadata(THIRD, "秋露", 3, ALBUM, 31));
+        SeasonRepository.Overview overview = repository(source, new long[]{1}, 128).overview(CURRENT);
+        assertEquals(Arrays.asList(1, 3), numbers(overview));
+        assertEquals("found", overview.status);
+        assertTrue(overview.complete);
+        assertNull("预约的紧邻下一季不能被自动切换", overview.next);
+    }
+    @Test public void currentReservationSeasonIsRetainedWithoutFailingOverview() throws Exception {
+        Fixture source = new Fixture(reservation(CURRENT, "春风（预约）", 1, ALBUM));
+        SeasonRepository.Overview overview = repository(source, new long[]{1}, 128).overview(CURRENT);
+        assertEquals(Arrays.asList(1), numbers(overview));
+        assertEquals("single", overview.status);
+        assertTrue(overview.complete);
+        assertNotNull(overview.current);
+        assertEquals(0, overview.current.series.episodeCount);
+        assertNull(overview.next);
     }
     @Test public void missingImmediateSeasonDoesNotSkipToThird() throws Exception {
         Fixture source = new Fixture(metadata(CURRENT, "春风", 1, ALBUM, 12), metadata(THIRD, "秋露", 3, ALBUM, 31));

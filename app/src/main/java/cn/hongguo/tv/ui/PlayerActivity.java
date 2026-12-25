@@ -130,6 +130,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     private android.app.AlertDialog episodePicker;
     private android.app.AlertDialog seasonPicker;
     private TextView seasonsView;
+    private TextView seasonsQuickButton;
     private SeasonRepository seasons;
     private SeasonRepository.Overview seasonOverview;
     private final SeasonPlaybackCoordinator seasonPlayback = new SeasonPlaybackCoordinator();
@@ -453,6 +454,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             params.setMargins(0, 0, "return".equals(group) ? 0 : dp(6), 0);
             quickCategories.addView(button, params);
             quickButtons.add(button);
+            if ("seasons".equals(group)) seasonsQuickButton = button;
         }
         quickCategoryScroll = new HorizontalScrollView(this);
         quickCategoryScroll.setTag("player-quick-category-scroll");
@@ -518,14 +520,17 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         else quickHint.setText("左右选设置 · 确定选档 · 返回回画面");
     }
 
-    /** Keep all eight controls visible on a TV; narrow/large-font stages scroll the same single row. */
+    /** Lay out visible quick controls; narrow/large-font stages scroll the same single row. */
     private void layoutQuickCategories() {
         if (quickCategoryScroll == null || quickButtons.isEmpty()) return;
+        List<TextView> visible = new ArrayList<>();
+        for (TextView button : quickButtons) if (button.getVisibility() == View.VISIBLE) visible.add(button);
+        if (visible.isEmpty()) return;
         int width = quickCategoryScroll.getWidth() - quickCategoryScroll.getPaddingLeft()
                 - quickCategoryScroll.getPaddingRight();
         if (width <= 0) return;
         int gap = dp(6), minimumWidth = dp(88), minimumHeight = dp(44);
-        for (TextView button : quickButtons) {
+        for (TextView button : visible) {
             float textWidth = 0;
             for (String line : button.getText().toString().split("\\n", -1))
                 textWidth = Math.max(textWidth, button.getPaint().measureText(line));
@@ -535,16 +540,16 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
             minimumHeight = Math.max(minimumHeight, (metrics.descent - metrics.ascent) * 2
                     + button.getCompoundPaddingTop() + button.getCompoundPaddingBottom());
         }
-        int cellWidth = Math.max(minimumWidth, (width - gap * (quickButtons.size() - 1)) / quickButtons.size());
-        int rowWidth = Math.max(width, cellWidth * quickButtons.size() + gap * (quickButtons.size() - 1));
+        int cellWidth = Math.max(minimumWidth, (width - gap * (visible.size() - 1)) / visible.size());
+        int rowWidth = Math.max(width, cellWidth * visible.size() + gap * (visible.size() - 1));
         ViewGroup.LayoutParams previous = quickCategories.getLayoutParams();
         if (previous == null || previous.width != rowWidth || previous.height != ViewGroup.LayoutParams.WRAP_CONTENT)
             quickCategories.setLayoutParams(new FrameLayout.LayoutParams(rowWidth, ViewGroup.LayoutParams.WRAP_CONTENT));
-        for (int i = 0; i < quickButtons.size(); i++) {
-            TextView button = quickButtons.get(i);
+        for (int i = 0; i < visible.size(); i++) {
+            TextView button = visible.get(i);
             if (button.getMinHeight() != minimumHeight) button.setMinHeight(minimumHeight);
             LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) button.getLayoutParams();
-            int margin = i + 1 == quickButtons.size() ? 0 : gap;
+            int margin = i + 1 == visible.size() ? 0 : gap;
             if (params.width != cellWidth || params.height != ViewGroup.LayoutParams.WRAP_CONTENT
                     || params.weight != 0f || params.rightMargin != margin) {
                 params = new LinearLayout.LayoutParams(cellWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1345,9 +1350,22 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     }
 
     private void updateSeasonLabel() {
-        if (seasonsView != null) seasonsView.setText(overviewBusy ? "全部季 · 查询中"
-                : !overviewError.isEmpty() ? "全部季 · 重试"
-                : seasonOverview != null && !seasonOverview.complete ? "已找到 " + seasonOverview.items.size() + " 季 · 刷新" : "全部季");
+        List<SeasonRepository.Season> visible = SeasonPresentation.visibleSeasons(seasonOverview, seriesId);
+        boolean hide = SeasonPresentation.hideSeasonSection(seasonOverview, visible)
+                && (seasonOverview == null || !"ambiguous".equals(seasonOverview.status));
+        if (seasonsView != null) {
+            seasonsView.setVisibility(hide ? View.GONE : View.VISIBLE);
+            seasonsView.setText(overviewBusy ? "全部季 · 查询中"
+                    : !overviewError.isEmpty() ? "全部季 · 重试"
+                    : seasonOverview != null && !seasonOverview.complete ? "已找到 " + visible.size() + " 季 · 刷新" : "全部季");
+        }
+        if (seasonsQuickButton != null) {
+            int visibility = hide ? View.GONE : View.VISIBLE;
+            if (seasonsQuickButton.getVisibility() != visibility) {
+                seasonsQuickButton.setVisibility(visibility);
+                layoutQuickCategories();
+            }
+        }
     }
 
     private void checkSeasonTail() {
@@ -1407,19 +1425,19 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
     }
 
     private void displaySeasonPicker() {
-        if (seasonOverview == null || seasonOverview.items.isEmpty()
+        List<SeasonRepository.Season> items = SeasonPresentation.visibleSeasons(seasonOverview, seriesId);
+        boolean ambiguous = seasonOverview != null && "ambiguous".equals(seasonOverview.status);
+        if (seasonOverview == null || items.isEmpty()
+                || SeasonPresentation.hideSeasonSection(seasonOverview, items) && !ambiguous
                 || seasonPicker != null && seasonPicker.isShowing()) return;
-        List<SeasonRepository.Season> items = seasonOverview.items;
         List<PickerCell> cells = new ArrayList<>();
         for (int i = 0; i < items.size(); i++) {
             SeasonRepository.Season season = items.get(i);
             boolean current = seriesId.equals(season.series.seriesId);
             final int choice = i;
-            String label = "第 " + season.number + " 季" + (current ? " · 正在播放" : "") + "\n"
-                    + season.series.title + "\n" + season.series.episodeCount + " 集";
+            String label = SeasonPresentation.playerCellText(season, current);
             cells.add(new PickerCell(label, "player-season:" + season.series.seriesId,
-                    "第 " + season.number + " 季，" + season.series.title + "，"
-                            + season.series.episodeCount + " 集" + (current ? "，正在播放" : ""),
+                    SeasonPresentation.playerDescription(season, current),
                     current, () -> {
                 if (seasonPicker != null) seasonPicker.dismiss();
                 selectSeason(items.get(choice));
@@ -1441,9 +1459,9 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
 
     private void prepareNextSeason() {
         if (!foreground || !prepared || switchingSeason || episodes.isEmpty() || index != episodes.size() - 1
-                || seasonOverview == null || seasonOverview.next == null || nextPreparing
+                || seasonOverview == null || SeasonPresentation.playableNext(seasonOverview) == null || nextPreparing
                 || !nextError.isEmpty()) return;
-        SeasonRepository.Season next = seasonOverview.next;
+        SeasonRepository.Season next = SeasonPresentation.playableNext(seasonOverview);
         if (nextTarget != null && nextTarget.cap == CAPS[capIndex]
                 && next.series.seriesId.equals(nextTarget.season.series.seriesId)) return;
         nextPreparing = true;
@@ -1454,6 +1472,8 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
 
     private void selectSeason(SeasonRepository.Season season) {
         if (!foreground || !samePlaybackAccount()) return;
+        if (season == null || season.series == null
+                || !seriesId.equals(season.series.seriesId) && !SeasonPresentation.isPlayable(season)) return;
         cancelNextEpisode();
         if (seriesId.equals(season.series.seriesId)) {
             requestedStartPosition = 0;
@@ -1558,7 +1578,7 @@ public class PlayerActivity extends TvActivity implements SurfaceHolder.Callback
         if (seasonOverview == null || !seriesId.equals(seasonOverview.seriesId)) {
             setStatus(overviewError.isEmpty() ? "本季播放完毕 · 正在查找下一季…" : overviewError);
             if (overviewError.isEmpty()) loadSeasonOverview(false, false);
-        } else if (seasonOverview.next == null) {
+        } else if (SeasonPresentation.playableNext(seasonOverview) == null) {
             if (seasonOverview.complete) seasonPlayback.consumed();
             setStatus(seasonOverview.complete ? "本季播放完毕 · 暂未发现下一季"
                     : "本季播放完毕 · 下一季尚未确认，可刷新季信息");
