@@ -12,6 +12,16 @@
 
 迁移 registry revision 独立于应用版本。候选登记后中断只恢复校验，提交后普通更新或跨版本更新只读取同一身份；账号存在时先通过账号连续性校验再切换，不清空旧用户数据。真实 ARM64 QA 同一候选由 REGISTERED 恢复至 COMMITTED，次数仍为 1。
 
+## 播放线路运行时追踪
+
+`PlaybackRouteConfig` 从与桌面版共用的固定 HTTPS 清单 `service/api-runtime.json` 读取纯数据配置：`schemaVersion=1`、单调递增的 `revision`、`refreshSeconds`、`playbackHosts`、`playbackRoutes` 和可选 `playbackProfile`。TV 按顺序尝试五个固定源：`raw.githubusercontent.com/dddmiku/hongguo-desktop/main/...`、`ghproxy.net` 与 `gh-proxy.com` 的固定 raw 镜像、`cdn.jsdelivr.net/gh/dddmiku/hongguo-desktop@main/...`、`fastly.jsdelivr.net/gh/dddmiku/hongguo-desktop@main/...`；每个源都要求无跳转、最终 URL 与允许列表逐字符精确匹配，固定 HTTPS host/path、无 query/userinfo/非 443 端口。第一个通过全部校验的源生效后立即停止，不继续请求后续源；网络或校验失败才尝试下一个源，全部失败保留旧缓存。清单大小上限 16 KiB；主机名只接受 `api*.fqnovel.com` 与 `reading.snssdk.com`；路由只接受内置的五种契约类型、匹配的 GET/POST 方法以及各自官方路径前缀，不允许任意 URL、query、fragment、编码路径或重复方法/路径；`playbackProfile.headers` 只允许十个播放请求头常量，值必须是 1–200 字符的可打印 ASCII，拒绝 Cookie、Token、User-Agent、签名头与换行注入。
+
+`PlaybackRouteRuntime` 启动时同步读取经过同样校验的本地缓存，立即使用上次有效快照；没有缓存时使用内置配置。单个 daemon worker 在后台按清单的 `refreshSeconds`（300–21600 秒，默认 900 秒）刷新；网络、状态码、跳转、超限、格式、revision 回滚或同 revision 内容变化都会保留上次快照。刷新失败后 60 秒内不重复请求。缓存和健康状态写入独立 `hg_api_runtime` SharedPreferences，不包含账号、Cookie、Token 或响应内容。`playbackProfile.versionCode/versionName` 仅作为只读契约元数据记录，不在运行时切换设备注册或原生签名身份；版本或签名契约变化仍需整包发布并完成身份迁移。
+
+`Api.videoModel` 按清单顺序分派 `player_bucket`、`multi_bucket`、`single`、`video_tab_multi`、`video_tab_single` 五种已实现契约，请求仍使用同一份已提交身份快照。`PlaybackRouteHealth` 只对真实传输失败和 HTTP 5xx 执行 60 秒起的指数冷却（最长 30 分钟），并把失败主机排到健康主机之后；HTTP 200 空响应、429/其他 4xx、损坏响应不改变主机健康，不放大换线；有效 JSON 即使没有可用模型也视为该主机可达并清除其故障冷却。登录 401/403、业务鉴权/风控码和取消继续立即终止，不因换线重试。每个普通路由尝试当前最优主机，最后一个路由可再尝试下一主机；`video_tab_single` 保留原有的同路线重试语义，因此单路线清单也能在首选镜像故障时换线恢复。内置顺序保留原有三条优先路线并追加旧批量与 `video_tab` 多模型回退，远端清单可按实际可用性重排或删减。
+
+2026-12-26 核对官方 Android 7.5.1.32：播放主机、RPC 路径、gzip 与签名主链路未变化；`video_player_api_drm_auth` 与 `video_player_api_dr_scene` 均为默认关闭的 AB 能力，前者不强制发送 `drm_auth`。TV 继续使用已验证的 `74732` 设备注册与签名画像，不因该官方小版本轮换身份；清单只动态调整线路与白名单播放头，版本/签名契约变化仍需整包发布。
+
 ## 紧凑大屏布局与触摸输入
 
 1.3.20 按实际可用宽高排布，不再用固定大卡片占满屏幕。标准 16:9 电视约为 960×540dp，带状态栏或刘海屏的手机可用高度更低，因此布局以内容宽度计算列数、以短屏缩小主推和留白，而不是按设备型号硬编码。

@@ -44,6 +44,9 @@ public final class Api {
     private final CommittedIdentitySource committedIdentitySource;
     private final CredentialsSource credentialsSource;
     private final Clock clock;
+    /** Non-null only for deterministic JVM tests; production reads the shared runtime. */
+    private final PlaybackRouteConfig.Snapshot fixedRoutes;
+    private final PlaybackRouteHealth routeHealth;
     private static volatile String identityValidationStage = "NOT_STARTED";
     private static volatile int identityValidationBusinessCode = -1;
 
@@ -111,6 +114,11 @@ public final class Api {
             return new Credentials(account.cookie, account.token);
         };
         this.clock = System::currentTimeMillis;
+        PlaybackRouteRuntime.initialize(application);
+        this.fixedRoutes = null;
+        PlaybackRouteHealth sharedHealth = PlaybackRouteRuntime.globalHealth();
+        this.routeHealth = sharedHealth == null
+                ? PlaybackRouteHealth.memory(this.clock::nowMillis) : sharedHealth;
     }
 
     /** Dependency-injected constructor for deterministic JVM tests. */
@@ -124,6 +132,15 @@ public final class Api {
     Api(Transport transport, PlaybackV5.Signer v5Signer, IdentitySource identitySource,
         CommittedIdentitySource committedIdentitySource, CredentialsSource credentialsSource,
         Http.Signer legacySigner, Clock clock) {
+        this(transport, v5Signer, identitySource, committedIdentitySource, credentialsSource,
+                legacySigner, clock, PlaybackRouteConfig.BUILTIN, memoryHealth(clock));
+    }
+
+    /** Test seam for a validated route snapshot and an isolated host-health table. */
+    Api(Transport transport, PlaybackV5.Signer v5Signer, IdentitySource identitySource,
+        CommittedIdentitySource committedIdentitySource, CredentialsSource credentialsSource,
+        Http.Signer legacySigner, Clock clock, PlaybackRouteConfig.Snapshot routes,
+        PlaybackRouteHealth routeHealth) {
         this.signer = null;
         this.signerAdapter = legacySigner;
         this.transport = transport;
@@ -132,6 +149,18 @@ public final class Api {
         this.committedIdentitySource = committedIdentitySource;
         this.credentialsSource = credentialsSource;
         this.clock = clock;
+        this.fixedRoutes = routes == null ? PlaybackRouteConfig.BUILTIN : routes;
+        this.routeHealth = routeHealth == null ? memoryHealth(clock) : routeHealth;
+    }
+
+    private static PlaybackRouteHealth memoryHealth(Clock clock) {
+        PlaybackRouteHealth.Clock source = clock == null
+                ? System::currentTimeMillis : clock::nowMillis;
+        return PlaybackRouteHealth.memory(source);
+    }
+
+    private PlaybackRouteConfig.Snapshot routes() {
+        return fixedRoutes != null ? fixedRoutes : PlaybackRouteRuntime.currentSnapshot();
     }
 
     /** Request creation, not Activity construction, waits for background identity initialization. */
@@ -320,7 +349,8 @@ public final class Api {
         return out.toString();
     }
 
-    private Map<String, String> playbackHeaders(String[] identity, long now) {
+    private Map<String, String> playbackHeaders(String[] identity, long now,
+                                                PlaybackRouteConfig.Snapshot routes) {
         Map<String, String> h = headers(true);
         String[] pinned = identity == null ? null : identity.clone();
         Credentials credentials = credentialsSource == null ? Credentials.EMPTY : credentialsSource.load();
@@ -344,6 +374,11 @@ public final class Api {
                 cn.hongguo.tv.account.DeviceRegistration.passportSdkVersion());
         h.put("x-tt-store-region", "cn-sc");
         h.put("x-tt-store-region-src", "uid");
+        // The manifest may override only the validated playback header constants.
+        // Cookie, token, signing and identity headers are never data-driven.
+        PlaybackRouteConfig.Snapshot selected = routes == null
+                ? PlaybackRouteConfig.BUILTIN : routes;
+        h.putAll(selected.effectiveHeaders());
         return h;
     }
 
@@ -378,6 +413,12 @@ public final class Api {
 
     private String url(String path, Map<String, String> extra, String[] pinnedIdentity, long nowMs)
             throws IOException {
+        return url(HOST, path, extra, pinnedIdentity, nowMs);
+    }
+
+    private String url(String baseUrl, String path, Map<String, String> extra,
+                       String[] pinnedIdentity, long nowMs) throws IOException {
+        if (!validBaseUrl(baseUrl)) throw new IOException("接口线路无效");
         Map<String, String> q = pinnedIdentity == null ? baseQuery()
                 : baseQuery(pinnedIdentity);
         if (extra != null) {
@@ -393,7 +434,7 @@ public final class Api {
                             cn.hongguo.tv.account.DeviceRegistration.versionCode()));
         }
         q.put("_rticket", String.valueOf(nowMs));
-        StringBuilder sb = new StringBuilder(HOST).append(path).append('?');
+        StringBuilder sb = new StringBuilder(baseUrl).append(path).append('?');
         boolean first = true;
         for (Map.Entry<String, String> e : q.entrySet()) {
             if (!first) {
@@ -403,6 +444,11 @@ public final class Api {
             first = false;
         }
         return sb.toString();
+    }
+
+    private static boolean validBaseUrl(String baseUrl) {
+        if (baseUrl == null || !baseUrl.startsWith("https://")) return false;
+        return PlaybackRouteConfig.validHostName(baseUrl.substring("https://".length()));
     }
 
     private static String enc(String s) {
@@ -430,6 +476,13 @@ public final class Api {
     private Reply getReply(String path, Map<String, String> extra, String[] identity)
             throws IOException {
         return transport.get(url(path, extra, identity), headers(false), signerFor(identity));
+    }
+
+    private Reply getPlaybackReply(String baseUrl, String path, Map<String, String> extra,
+                                   String[] identity, PlaybackRouteConfig.Snapshot routes,
+                                   long now) throws IOException {
+        return transport.get(url(baseUrl, path, extra, identity, now),
+                playbackHeaders(identity, now, routes), signerFor(identity));
     }
 
     /** A pinned request signs only with its own identity snapshot. */
@@ -472,8 +525,15 @@ public final class Api {
     private Reply postLegacyReply(String path, String jsonBody, String[] identity)
             throws IOException {
         long now = clock.nowMillis();
-        Map<String,String> requestHeaders = isPlaybackModelPath(path)
-                ? playbackHeaders(identity, now) : headers(true);
+        return postLegacyReply(HOST, path, jsonBody, identity,
+                PlaybackRouteConfig.BUILTIN, now, isPlaybackModelPath(path));
+    }
+
+    private Reply postLegacyReply(String baseUrl, String path, String jsonBody, String[] identity,
+                                  PlaybackRouteConfig.Snapshot routes, long now,
+                                  boolean playback) throws IOException {
+        Map<String,String> requestHeaders = playback
+                ? playbackHeaders(identity, now, routes) : headers(true);
         byte[] bytes = jsonBody.getBytes(StandardCharsets.UTF_8);
         if (path.startsWith("/novel/player/")) {
             try {
@@ -481,9 +541,11 @@ public final class Api {
                 bytes = body.bytes;
                 requestHeaders.put("content-encoding", "gzip");
                 requestHeaders.put("x-ss-stub", body.digest);
-            } catch (org.json.JSONException error) { throw new IOException("请求格式异常"); }
+            } catch (org.json.JSONException error) {
+                throw new RouteFailure("请求格式异常", false);
+            }
         }
-        return transport.post(url(path, null, identity, now), requestHeaders, bytes,
+        return transport.post(url(baseUrl, path, null, identity, now), requestHeaders, bytes,
                 signerFor(identity));
     }
 
@@ -2168,96 +2230,138 @@ public final class Api {
         // Search and every playback route share one committed snapshot; an
         // uncommitted identity must short-circuit before any route is touched.
         String[] identity = requestCommittedIdentity();
+        PlaybackRouteConfig.Snapshot routes = routes();
         IOException lastError = null;
-
-        // Contract 1: captured 7.4.7.32 player route (gzip JSON + native signer).
-        try {
-            JSONObject modern = legacyPlayerBucketModel(vid, identity);
-            if (modern != null) {
-                rejectTerminalBusinessCode(modern);
-                Log.d(TAG, "multiVideoModel " + vid + " code=" + businessCode(modern)
-                        + " tracks=" + trackCount(modern));
-                if (findVideoModel(modern, vid) != null) return modern;
-            }
-        } catch (TerminalPlaybackException error) {
-            throw error;
-        } catch (IOException error) {
-            rethrowIfCancelled(error);
-            lastError = error;
-            Log.w(TAG, "multiVideoModel 失败，保留后续兜底");
-        }
-        checkCancelled();
-
-        // Contract 2: signed single-video model route.
-        try {
-            JSONObject single = singleVideoModel(vid, identity);
-            if (single != null) {
-                rejectTerminalBusinessCode(single);
-                Log.d(TAG, "singleVideoModel " + vid + " code=" + businessCode(single)
-                        + " tracks=" + trackCount(single));
-                if (findVideoModel(single, vid) != null) return single;
-            }
-        } catch (TerminalPlaybackException error) {
-            throw error;
-        } catch (IOException error) {
-            rethrowIfCancelled(error);
-            lastError = error;
-            Log.w(TAG, "singleVideoModel 失败，保留 GET 兜底");
-        }
-        checkCancelled();
-
-        // Contract 3: legacy video_tab GET fallback, with one retry on empty body.
-        Map<String, String> q = new LinkedHashMap<>();
-        q.put("video_id", vid);
-        q.put("need_all_video_definition", "1");
-        JSONObject j = null;
-        IOException tabError = null;
-        for (int attempt = 0; attempt < 2; attempt++) {
+        JSONObject lastTabResponse = null;
+        List<PlaybackRouteConfig.Route> routeList = routes.routes;
+        for (int routeIndex = 0; routeIndex < routeList.size(); routeIndex++) {
             checkCancelled();
-            try {
-                Reply reply = getReply("/reading/bookapi/video_tab/video_model/v1/", q, identity);
-                requireTerminalHttp(reply);
-                if (!reply.ok()) {
-                    tabError = new IOException("接口无响应（HTTP " + reply.code + "）");
-                    continue;
+            PlaybackRouteConfig.Route route = routeList.get(routeIndex);
+            boolean lastRoute = routeIndex == routeList.size() - 1;
+            // A normal route uses the best learned host. The last route gets a
+            // second attempt on the next host (or the same host when only one
+            // mirror exists) so a single-route manifest still survives a dead
+            // primary mirror without multiplying traffic on every fallback.
+            int attempts = lastRoute
+                    || PlaybackRouteConfig.KIND_VIDEO_TAB_SINGLE.equals(route.kind) ? 2 : 1;
+            List<String> tried = new ArrayList<>(attempts);
+            for (int attempt = 0; attempt < attempts; attempt++) {
+                checkCancelled();
+                long now = clock.nowMillis();
+                List<String> ordered = PlaybackRouteRuntime.orderedHosts(
+                        routes, routeHealth, now);
+                String host;
+                try {
+                    host = chooseHost(ordered, tried);
+                } catch (IOException error) {
+                    lastError = error;
+                    break;
                 }
-                j = parseJson(reply);
-                rejectTerminalBusinessCode(j);
-                break;
-            } catch (TerminalPlaybackException error) {
-                throw error;
-            } catch (IOException error) {
-                rethrowIfCancelled(error);
-                tabError = error;
+                tried.add(host);
+                try {
+                    JSONObject response = executePlaybackRoute(
+                            route, host, vid, identity, routes, now);
+                    rejectTerminalBusinessCode(response);
+                    int tracks = trackCount(response);
+                    Log.d(TAG, route.kind + " code=" + businessCode(response)
+                            + " tracks=" + tracks);
+                    JSONObject model = findVideoModel(response, vid);
+                    boolean tab = route.kind.startsWith("video_tab_");
+                    if (model != null && (!tab || tracks >= 2)) {
+                        routeHealth.recordSuccess(host);
+                        return response;
+                    }
+                    if (tab) lastTabResponse = response;
+                    // The host answered with valid JSON, so it is not a mirror
+                    // failure even when this contract returned no usable model.
+                    routeHealth.recordSuccess(host);
+                } catch (TerminalPlaybackException error) {
+                    throw error;
+                } catch (RouteFailure error) {
+                    rethrowIfCancelled(error);
+                    if (error.hostFailure) routeHealth.recordFailure(host);
+                    // Non-host failures (empty 200, 429/4xx, malformed body,
+                    // signing/config) leave prior host health untouched.
+                    lastError = error;
+                    Log.w(TAG, route.kind + " 失败，保留后续兜底");
+                } catch (InterruptedIOException error) {
+                    rethrowIfCancelled(error);
+                    throw error;
+                } catch (IOException error) {
+                    rethrowIfCancelled(error);
+                    // Signing or local configuration failures are not host failures.
+                    lastError = error;
+                    Log.w(TAG, route.kind + " 失败，保留后续兜底");
+                }
             }
         }
-        if (j == null) {
-            throw tabError == null ? new IOException("接口无响应") : tabError;
-        }
-        if (j.optInt("code", -1) != 0) {
-            Log.w(TAG, "videoModel " + vid + " 单档接口不可用");
-        }
-        Log.d(TAG, "videoModel " + vid + " code=" + businessCode(j)
-                + " tracks=" + trackCount(j));
-        if (trackCount(j) >= 2) return j;
-        // Preserve the existing last chance for a one-track GET response:
-        // the batch route can still return all definitions.
-        try {
-            JSONObject alt = legacyPlayerBucketModel(vid, identity);
-            if (alt != null) {
-                rejectTerminalBusinessCode(alt);
-                return trackCount(alt) > trackCount(j) ? alt : j;
-            }
-        } catch (TerminalPlaybackException error) {
-            throw error;
-        } catch (IOException error) {
-            rethrowIfCancelled(error);
-        }
-        return j;
+        if (lastTabResponse != null) return lastTabResponse;
+        throw lastError == null ? new IOException("接口无响应") : lastError;
     }
 
     private static final class TerminalPlaybackException extends IOException {
         TerminalPlaybackException(String message) { super(message); }
+    }
+
+    private static final class RouteFailure extends IOException {
+        final boolean hostFailure;
+
+        RouteFailure(String message, boolean hostFailure) {
+            super(message);
+            this.hostFailure = hostFailure;
+        }
+    }
+
+    private static String chooseHost(List<String> ordered, List<String> tried)
+            throws IOException {
+        if (ordered == null || ordered.isEmpty()) throw new IOException("接口线路无效");
+        for (String host : ordered) {
+            if (!tried.contains(host)) return host;
+        }
+        return ordered.get(0);
+    }
+
+    private JSONObject executePlaybackRoute(PlaybackRouteConfig.Route route, String host,
+                                            String vid, String[] identity,
+                                            PlaybackRouteConfig.Snapshot routes, long now)
+            throws IOException {
+        String baseUrl = "https://" + host;
+        try {
+            JSONObject response;
+            switch (route.kind) {
+                case PlaybackRouteConfig.KIND_PLAYER_BUCKET:
+                    response = legacyPlayerBucketModel(baseUrl, route.path, vid, identity, routes, now);
+                    break;
+                case PlaybackRouteConfig.KIND_MULTI_BUCKET:
+                    response = multiBucketModel(baseUrl, route.path, vid, identity, routes, now);
+                    break;
+                case PlaybackRouteConfig.KIND_SINGLE:
+                    response = singleVideoModel(baseUrl, route.path, vid, identity, routes, now);
+                    break;
+                case PlaybackRouteConfig.KIND_VIDEO_TAB_MULTI:
+                    response = videoTabMultiModel(baseUrl, route.path, vid, identity, routes, now);
+                    break;
+                case PlaybackRouteConfig.KIND_VIDEO_TAB_SINGLE:
+                    response = videoTabSingleModel(baseUrl, route.path, vid, identity, routes, now);
+                    break;
+                default:
+                    throw new RouteFailure("不支持的播放线路", false);
+            }
+            if (response == null) throw new RouteFailure("接口无响应", true);
+            return response;
+        } catch (TerminalPlaybackException error) {
+            throw error;
+        } catch (RouteFailure error) {
+            throw error;
+        } catch (RequestSigner.SigningException error) {
+            throw new RouteFailure(error.getMessage(), false);
+        } catch (InterruptedIOException error) {
+            rethrowIfCancelled(error);
+            throw error;
+        } catch (IOException error) {
+            rethrowIfCancelled(error);
+            throw new RouteFailure(error.getMessage() == null ? "接口无响应" : error.getMessage(), true);
+        }
     }
 
     private static void checkCancelled() throws InterruptedIOException {
@@ -2285,6 +2389,23 @@ public final class Api {
             throw new TerminalPlaybackException("手机登录态已失效，请重新登录后播放");
     }
 
+    private static JSONObject playbackJson(Reply reply) throws IOException {
+        requireTerminalHttp(reply);
+        if (!reply.ok()) {
+            // Match the desktop tracker: only real transport errors and 5xx
+            // gateway failures cool a host. Empty HTTP 200, rate limiting and
+            // other 4xx responses are contract/upstream conditions and must not
+            // amplify mirror switching.
+            boolean hostFailure = reply.code >= 500;
+            throw new RouteFailure("接口无响应（HTTP " + reply.code + "）", hostFailure);
+        }
+        try {
+            return new JSONObject(reply.body);
+        } catch (Exception error) {
+            throw new RouteFailure("响应格式异常", false);
+        }
+    }
+
     private static int businessCode(JSONObject response) {
         if (response == null) return 0;
         Object raw = response.has("code") ? response.opt("code")
@@ -2302,16 +2423,11 @@ public final class Api {
             throw new TerminalPlaybackException("手机播放暂时受限，请稍后重试");
     }
 
-    private static JSONObject parseJson(Reply reply) throws IOException {
-        try {
-            return new JSONObject(reply.body);
-        } catch (Exception error) {
-            throw new IOException("响应格式异常");
-        }
-    }
-
     /** Existing gzip signed player-bucket route. */
-    private JSONObject legacyPlayerBucketModel(String vid, String[] identity) throws IOException {
+    private JSONObject legacyPlayerBucketModel(String baseUrl, String path, String vid,
+                                               String[] identity,
+                                               PlaybackRouteConfig.Snapshot routes,
+                                               long now) throws IOException {
         org.json.JSONObject biz = new org.json.JSONObject();
         try {
             biz.put("detail_page_version", 0);
@@ -2330,16 +2446,48 @@ public final class Api {
             body.put("biz_param", biz);
             body.put("mixed_video_id_map", map);
             body.put("dr_scene", "player");
-            Reply reply = postLegacyReply(PLAYER_BUCKET_PATH, body.toString(), identity);
-            requireTerminalHttp(reply);
-            if (!reply.ok()) throw new IOException("接口无响应（HTTP " + reply.code + "）");
-            return parseJson(reply);
-        } catch (TerminalPlaybackException error) { throw error; }
-        catch (org.json.JSONException error) { throw new IOException("请求格式异常"); }
+            Reply reply = postLegacyReply(baseUrl, path, body.toString(), identity,
+                    routes, now, true);
+            return playbackJson(reply);
+        } catch (org.json.JSONException error) {
+            throw new RouteFailure("请求格式异常", false);
+        }
+    }
+
+    /** Older batch route retained as a bounded fallback. */
+    private JSONObject multiBucketModel(String baseUrl, String path, String vid,
+                                        String[] identity,
+                                        PlaybackRouteConfig.Snapshot routes, long now)
+            throws IOException {
+        org.json.JSONObject biz = new org.json.JSONObject();
+        try {
+            biz.put("detail_page_version", 0);
+            biz.put("device_level", 3);
+            biz.put("disable_digg_stat", false);
+            biz.put("disable_video_relate_book", false);
+            biz.put("need_all_video_definition", true);
+            biz.put("need_mp4_align", false);
+            biz.put("use_os_player", false);
+            biz.put("use_server_dns", false);
+            biz.put("video_platform", 1024);
+            org.json.JSONObject map = new org.json.JSONObject();
+            map.put("1004", new org.json.JSONArray().put(vid));
+            org.json.JSONObject body = new org.json.JSONObject();
+            body.put("biz_param", biz);
+            body.put("mixed_video_id_map", map);
+            Reply reply = postLegacyReply(baseUrl, path, body.toString(), identity,
+                    routes, now, true);
+            return playbackJson(reply);
+        } catch (org.json.JSONException error) {
+            throw new RouteFailure("请求格式异常", false);
+        }
     }
 
     /** Official signed single-video fallback route. */
-    private JSONObject singleVideoModel(String vid, String[] identity) throws IOException {
+    private JSONObject singleVideoModel(String baseUrl, String path, String vid,
+                                        String[] identity,
+                                        PlaybackRouteConfig.Snapshot routes, long now)
+            throws IOException {
         org.json.JSONObject biz = new org.json.JSONObject();
         try {
             biz.put("detail_page_version", 0);
@@ -2357,12 +2505,41 @@ public final class Api {
             body.put("video_id", vid);
             body.put("content_type", 1004);
             body.put("biz_param", biz);
-            Reply reply = postLegacyReply(SINGLE_MODEL_PATH, body.toString(), identity);
-            requireTerminalHttp(reply);
-            if (!reply.ok()) throw new IOException("接口无响应（HTTP " + reply.code + "）");
-            return parseJson(reply);
-        } catch (TerminalPlaybackException error) { throw error; }
-        catch (org.json.JSONException error) { throw new IOException("请求格式异常"); }
+            Reply reply = postLegacyReply(baseUrl, path, body.toString(), identity,
+                    routes, now, true);
+            return playbackJson(reply);
+        } catch (org.json.JSONException error) {
+            throw new RouteFailure("请求格式异常", false);
+        }
+    }
+
+    private JSONObject videoTabMultiModel(String baseUrl, String path, String vid,
+                                          String[] identity,
+                                          PlaybackRouteConfig.Snapshot routes, long now)
+            throws IOException {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("video_id", vid);
+        q.put("video_id_type", "0");
+        q.put("device_level", "1");
+        q.put("need_all_video_definition", "1");
+        q.put("need_mp4_align", "0");
+        q.put("use_os_player", "0");
+        q.put("video_platform", "1024");
+        q.put("source", "0");
+        q.put("from_video_id", "");
+        Reply reply = getPlaybackReply(baseUrl, path, q, identity, routes, now);
+        return playbackJson(reply);
+    }
+
+    private JSONObject videoTabSingleModel(String baseUrl, String path, String vid,
+                                           String[] identity,
+                                           PlaybackRouteConfig.Snapshot routes, long now)
+            throws IOException {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("video_id", vid);
+        q.put("need_all_video_definition", "1");
+        Reply reply = getPlaybackReply(baseUrl, path, q, identity, routes, now);
+        return playbackJson(reply);
     }
 
     /**

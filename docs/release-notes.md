@@ -1,3 +1,13 @@
+红果客厅 TV 1.3.30 · 2026-12-26 · 运行时播放线路追踪与官方更新适配
+
+- 新增播放线路运行时追踪：启动即用上次校验缓存，后台按远端 `service/api-runtime.json` 刷新主机顺序、五种已实现播放契约的顺序与白名单播放请求头；清单源按 raw GitHub → ghproxy.net → gh-proxy.com → jsDelivr → fastly.jsDelivr 受控回退，MuMu 现场直连 raw 超时时已验证可自动走 ghproxy 刷新到 revision 3。
+- 播放失败按主机学习：只有真实传输失败和 HTTP 5xx 触发 60 秒起、最长 30 分钟的冷却，并把故障主机排到健康主机之后；HTTP 200 空响应、429/其他 4xx、损坏响应不误降级主机，登录失效、业务鉴权/风控码与取消仍立即终止，不换线重试。
+- 严格校验固定 HTTPS 清单、最终 URL、无跳转、16 KiB 上限、官方域名、路径前缀、revision 单调、同 revision 内容一致与请求头白名单；旧 CDN 内容不能覆盖更高 revision 缓存，全部失败保留旧缓存与内置回退。
+- 补齐 `multi_bucket` 与 `video_tab_multi` 回退契约，保留原有 `player`、`single`、`video_tab_single` 优先顺序；`playbackProfile.versionCode/versionName` 仅作只读元数据，不运行时切换设备注册或原生签名身份。
+- 核对官方 Android 7.5.1.32：播放主机、接口路径、gzip 与签名主链路未变；`drm_auth`、`dr_scene` 为默认关闭的 AB 能力，不强制发送；继续使用当前已验证的 `74732` 身份契约，不强制轮换设备或重复注册。
+
+覆盖安装 hongguo-tv-1.3.30.APK，不要卸载或清除数据。沿用 cn.hongguo.tv 与原正式签名，versionCode 46，账号、历史、追剧、收藏和设置保留。
+
 红果客厅 TV 1.3.29 · 2026-12-25 · 修复 APP 端播放取流与 HTTP 200 空响应
 
 - 对齐官方 7.4.7.32 APP 端播放契约：取流主路径改用 gzip 请求与原生签名的多模型 player 接口；便携 V5 不再优先，单视频模型与 `video_tab` 保留兼容回退。
